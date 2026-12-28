@@ -64,6 +64,7 @@
       depth: 0,       // 0 = raised, 1 = fully compressed
       airflow: 0,     // 0..1 surge emitted into ducts
     },
+    diverter: "both", // "both" | "left" | "right"
     flowOffset: 0,
   };
 
@@ -236,6 +237,10 @@
     } else if (e.key === "c" || e.key === "C") {
       if (!state.compressor.active) audio.playWhoosh(0.95);
       state.compressor.active = true;
+    } else if (e.key === "q" || e.key === "Q") {
+      const order = ["both", "left", "right"];
+      state.diverter = order[(order.indexOf(state.diverter) + 1) % order.length];
+      audio.playTick(false);
     } else if (e.key === "v" || e.key === "V") {
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
@@ -494,9 +499,14 @@
       b.fill = Math.max(0, Math.min(1.12, b.fill + b.vel));
     }
 
-    // Update connected hearths temperature from bellows pressure
-    for (const h of state.hearths) {
-      const heatInput = (state.pressure / 100) * 185 * h.heatRate;
+    // Update connected hearths temperature from bellows pressure & diverter routing
+    const leftShare = state.diverter === "left" ? 0.85 : state.diverter === "right" ? 0.15 : 0.5;
+    const rightShare = 1 - leftShare;
+    const shares = [leftShare * 2, rightShare * 2];
+    for (let i = 0; i < state.hearths.length; i++) {
+      const h = state.hearths[i];
+      const routed = shares[i];
+      const heatInput = (state.pressure / 100) * 185 * h.heatRate * routed;
       const cooling = ((h.temp - h.minTemp) / 140) * 28 * h.coolRate;
       h.temp = Math.max(h.minTemp, Math.min(h.maxTemp, h.temp + (heatInput - cooling) * dt));
 
@@ -1367,6 +1377,8 @@
   function drawConnectedHearths() {
     // Copper air-feed duct connecting the bellows manifold to both hearths
     const pipeGlow = state.pressure / 100;
+    const leftActive = state.diverter === "both" || state.diverter === "left";
+    const rightActive = state.diverter === "both" || state.diverter === "right";
     ctx.save();
     ctx.strokeStyle = "#6e3e1e";
     ctx.lineWidth = 14;
@@ -1385,21 +1397,56 @@
     ctx.lineTo(1090, 492);
     ctx.stroke();
 
-    // Copper specular highlight
-    ctx.strokeStyle = pipeGlow > 0.15
-      ? `rgba(240, 165, 96, ${0.45 + pipeGlow * 0.45})`
-      : "rgba(208, 135, 80, 0.55)";
-    ctx.lineWidth = 4.5;
+    // Left duct highlight
+    ctx.strokeStyle = leftActive && pipeGlow > 0.1
+      ? `rgba(248, 178, 102, ${0.5 + pipeGlow * 0.45})`
+      : "rgba(180, 120, 74, 0.35)";
+    ctx.lineWidth = leftActive ? 5 : 3;
     ctx.beginPath();
     ctx.moveTo(575, 475);
     ctx.lineTo(575, 532);
     ctx.lineTo(190, 532);
     ctx.lineTo(190, 492);
+    ctx.stroke();
+
+    // Right duct highlight
+    ctx.strokeStyle = rightActive && pipeGlow > 0.1
+      ? `rgba(248, 178, 102, ${0.5 + pipeGlow * 0.45})`
+      : "rgba(180, 120, 74, 0.35)";
+    ctx.lineWidth = rightActive ? 5 : 3;
+    ctx.beginPath();
     ctx.moveTo(705, 475);
     ctx.lineTo(705, 532);
     ctx.lineTo(1090, 532);
     ctx.lineTo(1090, 492);
     ctx.stroke();
+
+    // Brass Diverter Damper Valve at center junction
+    const dx = 640;
+    const dy = 535;
+    ctx.fillStyle = "#5c3d16";
+    ctx.strokeStyle = "#c99746";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(dx, dy);
+    const leverAng = state.diverter === "left" ? -Math.PI * 0.45 : state.diverter === "right" ? Math.PI * 0.45 : 0;
+    ctx.rotate(leverAng);
+    ctx.strokeStyle = "#f2d28a";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -18);
+    ctx.stroke();
+    ctx.fillStyle = "#e0b660";
+    ctx.beginPath();
+    ctx.arc(0, -18, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
     ctx.restore();
 
     for (const h of state.hearths) {
