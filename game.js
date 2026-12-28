@@ -12,6 +12,7 @@
   const hearth2BarEl = document.getElementById("hearth2Bar");
   const airflowValEl = document.getElementById("airflowVal");
   const airflowBarEl = document.getElementById("airflowBar");
+  const roomToggleBtn = document.getElementById("roomToggle");
   const audioToggleBtn = document.getElementById("audioToggle");
 
   // Virtual coordinate system (16:9) scaled cleanly to fill the viewport
@@ -78,6 +79,7 @@
       airflow: 0,     // 0..1 surge emitted into ducts
     },
     diverter: "both", // "both" | "left" | "right"
+    roomState: "high", // "high" | "zero"
     flowOffset: 0,
   };
 
@@ -275,6 +277,8 @@
       const order = ["both", "left", "right"];
       state.diverter = order[(order.indexOf(state.diverter) + 1) % order.length];
       audio.playTick(false);
+    } else if (e.key === "f" || e.key === "F") {
+      toggleRoomState();
     } else if (e.key === "v" || e.key === "V") {
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
@@ -301,6 +305,12 @@
     }
   });
 
+  function toggleRoomState() {
+    state.roomState = state.roomState === "high" ? "zero" : "high";
+    roomToggleBtn.textContent = state.roomState === "high" ? "Room: High Friction" : "Room: Zero Friction";
+    audio.playTick(false);
+  }
+  roomToggleBtn.addEventListener("click", toggleRoomState);
   audioToggleBtn.addEventListener("click", () => audio.toggle());
 
   // --- Particle Spawners ---
@@ -449,31 +459,30 @@
       if (s.life >= s.maxLife) state.sparks.splice(i, 1);
     }
 
-    // Update player movement & physics (high-friction & zero-friction room zones)
+    // Update player movement & physics driven by active room state
     const pl = state.player;
-    const activeZone = state.frictionZones.find((z) => pl.x >= z.x1 && pl.x <= z.x2) || null;
-    pl.inHighFriction = Boolean(activeZone && activeZone.kind === "high" && pl.onGround);
-    pl.inZeroFriction = Boolean(activeZone && activeZone.kind === "zero" && pl.onGround);
-    pl.frictionLabel = activeZone ? activeZone.label : "";
+    const isZero = state.roomState === "zero";
+    pl.inHighFriction = !isZero && pl.onGround;
+    pl.inZeroFriction = isZero && pl.onGround;
+    pl.frictionLabel = isZero ? "Oiled Floor" : "Soot Floor";
 
     const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
-    if (pl.inZeroFriction) {
-      // Zero friction: preserve momentum indefinitely while sliding, minimal push control
-      pl.vx += moveDir * 130 * dt;
-      pl.vx = Math.max(-340, Math.min(340, pl.vx));
+    if (isZero && pl.onGround) {
+      // Zero friction: preserve momentum indefinitely while sliding
+      pl.vx += moveDir * 145 * dt;
+      pl.vx = Math.max(-350, Math.min(350, pl.vx));
       if (Math.abs(pl.vx) > 25 && Math.random() < 0.25) {
-        spawnAirPuff(pl.x - Math.sign(pl.vx) * 8, pl.groundY - 1, 0, -14, 4, activeZone.grain);
+        spawnAirPuff(pl.x - Math.sign(pl.vx) * 8, pl.groundY - 1, 0, -14, 4, "rgba(128, 198, 212, 0.42)");
       }
     } else {
-      const maxSpeed = activeZone ? 270 * activeZone.speedMult : 270;
+      const maxSpeed = isZero ? 270 : 270 * 0.58;
       const targetVx = moveDir * maxSpeed;
-      const accel = pl.onGround ? (activeZone ? 26 : 18) : 10;
+      const accel = pl.onGround ? 26 : 10;
       pl.vx += (targetVx - pl.vx) * Math.min(1, accel * dt);
       if (Math.abs(pl.vx) < 4 && moveDir === 0) pl.vx = 0;
 
-      // Kick up dust/soot puffs while trudging through high-friction zones
       if (pl.inHighFriction && Math.abs(pl.vx) > 25 && Math.random() < 0.35) {
-        spawnAirPuff(pl.x - pl.facing * 6, pl.groundY - 2, -pl.vx * 0.15, -24, 5.5, activeZone.grain);
+        spawnAirPuff(pl.x - pl.facing * 6, pl.groundY - 2, -pl.vx * 0.15, -24, 5.5, "rgba(92, 68, 48, 0.45)");
       }
     }
 
@@ -707,6 +716,15 @@
       ctx.moveTo(0, y);
       ctx.lineTo(VIEW_W, y);
       ctx.stroke();
+    }
+
+    // Subtle full-floor tint matching active room state
+    if (state.roomState === "zero") {
+      ctx.fillStyle = "rgba(84, 162, 186, 0.18)";
+      ctx.fillRect(0, 560, VIEW_W, VIEW_H - 560);
+    } else {
+      ctx.fillStyle = "rgba(28, 16, 8, 0.16)";
+      ctx.fillRect(0, 560, VIEW_W, VIEW_H - 560);
     }
 
     // High-friction floor patches (soot/ash & sawdust)
