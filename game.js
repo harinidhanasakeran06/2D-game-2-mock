@@ -55,6 +55,10 @@
       { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, heatRate: 2.35, coolRate: 0.95 },
       { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, heatRate: 1.95, coolRate: 0.75 },
     ],
+    bladders: [
+      { id: "A", x: 562, y: 422, baseRx: 26, baseRy: 18, fill: 0, vel: 0, elasticity: 0.92, label: "I" },
+      { id: "B", x: 718, y: 422, baseRx: 26, baseRy: 18, fill: 0, vel: 0, elasticity: 1.08, label: "II" },
+    ],
   };
 
   // Seed floating dust motes
@@ -443,6 +447,17 @@
 
     // Check proximity to the bellows handle
     pl.nearBellows = Math.abs(pl.x - 360) < 125;
+
+    // Update air bladder objects with elastic spring response
+    for (const b of state.bladders) {
+      const pulse = Math.sin(state.time * 5.2 + b.x) * 0.025 * (state.pressure / 100);
+      const target = Math.max(0, Math.min(1, (state.pressure / 100) * b.elasticity + pulse));
+      const stiffness = 16;
+      const damping = 0.82;
+      b.vel += (target - b.fill) * stiffness * dt;
+      b.vel *= Math.pow(damping, dt * 60);
+      b.fill = Math.max(0, Math.min(1.12, b.fill + b.vel));
+    }
 
     // Update connected hearths temperature from bellows pressure
     for (const h of state.hearths) {
@@ -835,6 +850,54 @@
     ctx.moveTo(232, 468);
     ctx.lineTo(256, 444);
     ctx.stroke();
+  }
+
+  function drawAirBladders() {
+    for (const b of state.bladders) {
+      const rx = b.baseRx * (0.82 + b.fill * 0.42);
+      const ry = b.baseRy * (0.72 + b.fill * 0.56);
+      const cx = b.x;
+      const cy = b.y - (b.fill * 6);
+
+      // Vertical brass feed stem connecting bladder to copper pipe
+      ctx.fillStyle = "#8f5129";
+      ctx.fillRect(cx - 5, cy + ry - 4, 10, 48);
+      ctx.fillStyle = "#c99746";
+      ctx.fillRect(cx - 8, cy + ry - 2, 16, 6);
+
+      // Soft shadow beneath bladder
+      ctx.fillStyle = "rgba(18, 10, 6, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ry + 3, rx * 0.85, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main stitched leather air bladder body
+      const grad = ctx.createRadialGradient(cx - rx * 0.25, cy - ry * 0.3, 4, cx, cy, Math.max(rx, ry) * 1.15);
+      grad.addColorStop(0, b.fill > 0.82 ? "#c46d42" : "#9c5e3a");
+      grad.addColorStop(0.65, "#6b3c25");
+      grad.addColorStop(1, "#3b1f13");
+
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "#221109";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass tension strap across the belly
+      ctx.strokeStyle = b.fill > 0.85 ? "#e65b41" : "#c99746";
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * 0.96, ry * 0.28, 0, 0, Math.PI);
+      ctx.stroke();
+
+      // Brass top cap rivet
+      ctx.fillStyle = "#e0b660";
+      ctx.beginPath();
+      ctx.arc(cx, cy - ry + 2, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function drawBellowsMachine() {
@@ -1405,6 +1468,7 @@
     drawHangingLamp();
     drawWorkbench();
     drawConnectedHearths();
+    drawAirBladders();
     drawBellowsMachine();
     drawPlayer();
     drawParticles();
