@@ -12,8 +12,44 @@
   const hearth2BarEl = document.getElementById("hearth2Bar");
   const airflowValEl = document.getElementById("airflowVal");
   const airflowBarEl = document.getElementById("airflowBar");
+  const livesValEl = document.getElementById("livesVal");
+  const holdValEl = document.getElementById("holdVal");
+  const holdBarEl = document.getElementById("holdBar");
+  const levelLabelEl = document.getElementById("levelLabel");
+  const lvl1Btn = document.getElementById("lvl1Btn");
+  const lvl2Btn = document.getElementById("lvl2Btn");
+  const restartBtn = document.getElementById("restartBtn");
   const roomToggleBtn = document.getElementById("roomToggle");
   const audioToggleBtn = document.getElementById("audioToggle");
+  const statusOverlayEl = document.getElementById("statusOverlay");
+  const statusTitleEl = document.getElementById("statusTitle");
+  const statusMsgEl = document.getElementById("statusMsg");
+  const nextLevelBtn = document.getElementById("nextLevelBtn");
+  const overlayRestartBtn = document.getElementById("overlayRestartBtn");
+
+  // Level definitions (Level 1: Tutorial without moving obstacles, Level 2: Cuckoo Weights)
+  const LEVELS = {
+    1: {
+      name: "Level 1 · Tutorial",
+      targetMin: 480,
+      targetMax: 720,
+      holdRequired: 3.0,
+      hasWeights: false,
+      heatMult: 1.0,
+      coolMult: 0.85,
+      weightSpeedMult: 0.0,
+    },
+    2: {
+      name: "Level 2 · Master Forge",
+      targetMin: 500,
+      targetMax: 740,
+      holdRequired: 5.0,
+      hasWeights: true,
+      heatMult: 1.18,
+      coolMult: 1.15,
+      weightSpeedMult: 1.25,
+    },
+  };
 
   // Virtual coordinate system (16:9) scaled cleanly to fill the viewport
   const VIEW_W = 1280;
@@ -86,6 +122,14 @@
     diverter: "both", // "both" | "left" | "right"
     roomState: "high", // "high" | "zero"
     flowOffset: 0,
+    level: 1,
+    status: "playing", // "playing" | "won" | "lost"
+    lives: 3,
+    invulnTimer: 0,
+    holdTimer: 0,
+    overheatTimer: 0,
+    shakeTime: 0,
+    shakeMag: 0,
   };
 
   // Seed floating dust motes
@@ -177,6 +221,50 @@
       src.connect(filter).connect(gain).connect(this.ctx.destination);
       src.start(now);
       src.stop(now + 0.18);
+    },
+    playClank() {
+      if (!this.enabled || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(88, now + 0.14);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    },
+    playWin() {
+      if (!this.enabled || !this.ctx) return;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, i) => {
+        const now = this.ctx.currentTime + i * 0.11;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.3);
+      });
+    },
+    playLose() {
+      if (!this.enabled || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(62, now + 0.42);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.48);
     },
   };
 
@@ -284,6 +372,8 @@
       audio.playTick(false);
     } else if (e.key === "f" || e.key === "F") {
       toggleRoomState();
+    } else if (e.key === "r" || e.key === "R") {
+      loadLevel(state.level);
     } else if (e.key === "v" || e.key === "V") {
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
@@ -309,6 +399,66 @@
       state.isVenting = false;
     }
   });
+
+  function triggerShake(mag = 6, duration = 0.22) {
+    state.shakeMag = Math.max(state.shakeMag, mag);
+    state.shakeTime = Math.max(state.shakeTime, duration);
+  }
+
+  function showStatus(kind, title, msg) {
+    state.status = kind;
+    statusTitleEl.textContent = title;
+    statusMsgEl.textContent = msg;
+    nextLevelBtn.style.display = kind === "won" && state.level === 1 ? "inline-block" : "none";
+    statusOverlayEl.classList.remove("hidden");
+    if (kind === "won") audio.playWin();
+    else if (kind === "lost") audio.playLose();
+  }
+
+  function loadLevel(lvl) {
+    state.level = lvl;
+    const cfg = LEVELS[lvl];
+    state.status = "playing";
+    state.lives = 3;
+    state.invulnTimer = 0;
+    state.holdTimer = 0;
+    state.overheatTimer = 0;
+    state.shakeTime = 0;
+    state.shakeMag = 0;
+    state.pressure = 0;
+    state.bellows = 0;
+    state.isPumping = false;
+    state.isVenting = false;
+    state.compressor.active = false;
+    state.compressor.depth = 0;
+    state.compressor.airflow = 0;
+    state.diverter = "both";
+    state.puffs = [];
+    state.sparks = [];
+    state.player.x = 260;
+    state.player.y = state.player.groundY;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    state.player.facing = 1;
+    state.player.onGround = true;
+    state.hearths[0].temp = 120;
+    state.hearths[0].overheated = false;
+    state.hearths[1].temp = 110;
+    state.hearths[1].overheated = false;
+    for (const cw of state.cuckooWeights) {
+      cw.hitCooldown = 0;
+    }
+    levelLabelEl.textContent = cfg.name;
+    lvl1Btn.classList.toggle("active", lvl === 1);
+    lvl2Btn.classList.toggle("active", lvl === 2);
+    statusOverlayEl.classList.add("hidden");
+  }
+
+  lvl1Btn.addEventListener("click", () => loadLevel(1));
+  lvl2Btn.addEventListener("click", () => loadLevel(2));
+  restartBtn.addEventListener("click", () => loadLevel(state.level));
+  overlayRestartBtn.addEventListener("click", () => loadLevel(state.level));
+  nextLevelBtn.addEventListener("click", () => loadLevel(2));
 
   function toggleRoomState() {
     state.roomState = state.roomState === "high" ? "zero" : "high";
@@ -349,6 +499,13 @@
   // --- Simulation Update ---
   function update(dt) {
     state.time += dt;
+    state.shakeTime = Math.max(0, state.shakeTime - dt);
+    state.invulnTimer = Math.max(0, state.invulnTimer - dt);
+
+    if (state.status !== "playing") {
+      return;
+    }
+    const cfg = LEVELS[state.level];
 
     // Bellows spring kinematics
     const targetBellows = state.isPumping ? 1 : 0;
@@ -533,23 +690,54 @@
     // Check proximity to the bellows handle
     pl.nearBellows = Math.abs(pl.x - 360) < 125;
 
-    // Update unsynchronized cuckoo weights & gentle obstacle collision
-    for (const cw of state.cuckooWeights) {
-      const wave = (Math.sin(state.time * cw.speed + cw.phase) + 1) * 0.5;
-      cw.y = cw.minY + wave * (cw.maxY - cw.minY);
-      cw.hitCooldown = Math.max(0, cw.hitCooldown - dt);
+    // Update unsynchronized cuckoo weights & collision detection (Level 2)
+    if (cfg.hasWeights) {
+      for (const cw of state.cuckooWeights) {
+        const wave = (Math.sin(state.time * cw.speed * cfg.weightSpeedMult + cw.phase) + 1) * 0.5;
+        cw.y = cw.minY + wave * (cw.maxY - cw.minY);
+        cw.hitCooldown = Math.max(0, cw.hitCooldown - dt);
 
-      const dx = Math.abs(pl.x - cw.x);
-      const dy = Math.abs((pl.y - 48) - cw.y);
-      if (dx < 26 && dy < 46 && cw.hitCooldown <= 0) {
-        const pushDir = pl.x < cw.x ? -1 : 1;
-        pl.vx = pushDir * 240;
-        pl.vy = -170;
-        pl.onGround = false;
-        cw.hitCooldown = 0.55;
-        audio.playTick(false);
-        spawnAirPuff(cw.x, cw.y + 16, pushDir * 40, -25, 8, "rgba(236, 222, 192, 0.42)");
+        const dx = Math.abs(pl.x - cw.x);
+        const dy = Math.abs((pl.y - 48) - cw.y);
+        if (dx < 26 && dy < 46 && cw.hitCooldown <= 0 && state.invulnTimer <= 0) {
+          const pushDir = pl.x < cw.x ? -1 : 1;
+          pl.vx = pushDir * 250;
+          pl.vy = -180;
+          pl.onGround = false;
+          cw.hitCooldown = 0.65;
+          state.invulnTimer = 0.9;
+          state.lives = Math.max(0, state.lives - 1);
+          triggerShake(7, 0.25);
+          audio.playClank();
+          spawnAirPuff(cw.x, cw.y + 16, pushDir * 40, -25, 9, "rgba(255, 220, 180, 0.55)");
+
+          if (state.lives <= 0) {
+            showStatus("lost", "Knocked Out!", "The cuckoo weights struck the apprentice. Press R to restart.");
+          }
+        }
       }
+    }
+
+    // Track win hold timer & overheat loss timer
+    if (bothInTarget) {
+      state.holdTimer = Math.min(cfg.holdRequired, state.holdTimer + dt);
+      if (state.holdTimer >= cfg.holdRequired) {
+        const msg = state.level === 1
+          ? "Tutorial complete! Ready for the moving cuckoo weights in Level 2?"
+          : "Master Clockmaker! Both hearths held steady through the cuckoo weights.";
+        showStatus("won", "Forge Balanced!", msg);
+      }
+    } else {
+      state.holdTimer = Math.max(0, state.holdTimer - dt * 0.5);
+    }
+
+    if (anyOverheated) {
+      state.overheatTimer += dt;
+      if (state.overheatTimer >= 6.0) {
+        showStatus("lost", "Forge Overheated!", "A hearth stayed above 860°C too long. Vent with [V] or divert with [Q].");
+      }
+    } else {
+      state.overheatTimer = Math.max(0, state.overheatTimer - dt * 1.4);
     }
 
     // Update compression mechanism driving airflow from the bladders
@@ -591,22 +779,28 @@
     const leftShare = state.diverter === "left" ? 0.85 : state.diverter === "right" ? 0.15 : 0.5;
     const rightShare = 1 - leftShare;
     const shares = [leftShare * 2, rightShare * 2];
+    let anyOverheated = false;
+    let bothInTarget = true;
     for (let i = 0; i < state.hearths.length; i++) {
       const h = state.hearths[i];
       const routed = shares[i];
-      const heatInput = (state.pressure / 100) * 185 * h.heatRate * routed;
-      const cooling = ((h.temp - h.minTemp) / 140) * 28 * h.coolRate;
+      const heatInput = (state.pressure / 100) * 185 * h.heatRate * routed * cfg.heatMult;
+      const cooling = ((h.temp - h.minTemp) / 140) * 28 * h.coolRate * cfg.coolMult;
       h.temp = Math.max(h.minTemp, Math.min(h.maxTemp, h.temp + (heatInput - cooling) * dt));
+
+      if (h.temp < cfg.targetMin || h.temp > cfg.targetMax) bothInTarget = false;
 
       // Overheating condition with hysteresis (clears once cooled below 720°C)
       if (!h.overheated && h.temp >= h.overheatTemp) {
         h.overheated = true;
         audio.playHiss();
+        triggerShake(5, 0.25);
       } else if (h.overheated && h.temp <= 720) {
         h.overheated = false;
       }
 
       if (h.overheated) {
+        anyOverheated = true;
         // Emergency pressure bleed & heavy smoke
         state.pressure = Math.max(0, state.pressure - 12 * dt);
         if (Math.random() < 0.42) {
@@ -648,6 +842,11 @@
     const airflowPct = Math.round(Math.max(0, Math.min(100, state.pressure * 0.65 + state.compressor.airflow * 85)));
     airflowValEl.textContent = `${airflowPct}%`;
     airflowBarEl.style.width = `${airflowPct}%`;
+
+    livesValEl.textContent = "♥".repeat(state.lives) || "0";
+    livesValEl.style.color = state.lives === 1 ? "#ff6b57" : "#f0dfbe";
+    holdValEl.textContent = `${state.holdTimer.toFixed(1)}s`;
+    holdBarEl.style.width = `${Math.min(100, (state.holdTimer / cfg.holdRequired) * 100)}%`;
   }
 
   // --- Drawing Helpers ---
@@ -1496,6 +1695,9 @@
 
     ctx.save();
     ctx.translate(pl.x, pl.y);
+    if (state.invulnTimer > 0 && Math.floor(state.time * 16) % 2 === 0) {
+      ctx.globalAlpha = 0.45;
+    }
     ctx.scale(pl.facing * (1 + pl.squash), 1 - pl.squash);
 
     // Back leg
@@ -1854,6 +2056,7 @@
   }
 
   function drawCuckooWeights() {
+    if (!LEVELS[state.level].hasWeights) return;
     for (const cw of state.cuckooWeights) {
       // Brass hanging chain from ceiling
       ctx.save();
@@ -1956,6 +2159,10 @@
     ctx.save();
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
+    if (state.shakeTime > 0) {
+      const s = state.shakeMag * (state.shakeTime / 0.25);
+      ctx.translate((Math.random() - 0.5) * s * 2, (Math.random() - 0.5) * s * 2);
+    }
 
     drawBackgroundAndAttic();
     drawRoseWindow();

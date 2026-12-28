@@ -116,6 +116,68 @@ html, body {
   background: linear-gradient(90deg, #7aa8b8, #d8ecf2);
 }
 
+.hud-bar-fill.goal {
+  background: linear-gradient(90deg, #9c7a2c, #f5d376);
+}
+
+.hud-level-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  pointer-events: auto;
+}
+
+.hud-btn.active {
+  background: linear-gradient(180deg, #b88435, #7d5418);
+  color: #fff3d6;
+  border-color: var(--brass-light);
+}
+
+.status-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(14, 9, 6, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+.status-overlay.hidden {
+  display: none;
+}
+
+.status-card {
+  min-width: 320px;
+  padding: 24px 28px;
+  text-align: center;
+  background: linear-gradient(180deg, rgba(46, 31, 20, 0.96), rgba(26, 17, 11, 0.98));
+  border: 2px solid var(--brass);
+  border-radius: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+}
+
+.status-title {
+  font-size: 24px;
+  font-weight: bold;
+  color: var(--brass-light);
+  margin-bottom: 8px;
+}
+
+.status-msg {
+  font-size: 14px;
+  color: var(--parchment);
+  opacity: 0.9;
+  margin-bottom: 18px;
+}
+
+.status-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
 .hud-divider {
   width: 1px;
   height: 26px;

@@ -11,7 +11,12 @@
 
   <div class="hud-plaque hud-top-left">
     <div class="hud-title">Clockmaker's Attic</div>
-    <div class="hud-sub">Phase 14 · Cuckoo Weights</div>
+    <div class="hud-sub" id="levelLabel">Level 1 · Tutorial</div>
+    <div class="hud-level-row">
+      <button id="lvl1Btn" class="hud-btn active">L1</button>
+      <button id="lvl2Btn" class="hud-btn">L2</button>
+      <button id="restartBtn" class="hud-btn" title="Instant Restart (R)">Restart</button>
+    </div>
   </div>
 
   <div class="hud-plaque hud-top-right">
@@ -42,6 +47,17 @@
       <span class="label">TURBINE</span>
       <span class="value" id="rpmVal">0 RPM</span>
     </div>
+    <div class="hud-stat">
+      <span class="label">LIVES</span>
+      <span class="value" id="livesVal">3</span>
+    </div>
+    <div class="hud-divider"></div>
+    <div class="hud-stat">
+      <span class="label">HOLD</span>
+      <span class="value" id="holdVal">0.0s</span>
+      <div class="hud-bar"><div class="hud-bar-fill goal" id="holdBar"></div></div>
+    </div>
+    <div class="hud-divider"></div>
     <button id="roomToggle" class="hud-btn" title="Switch Room State (F)">Room: High Friction</button>
     <button id="audioToggle" class="hud-btn" title="Toggle Sound (M)">Sound: Off</button>
   </div>
@@ -61,7 +77,20 @@
     <span class="dot">·</span>
     <span class="key">V</span> Vent
     <span class="dot">·</span>
+    <span class="key">R</span> Restart
+    <span class="dot">·</span>
     <span class="key">M</span> Sound
+  </div>
+
+  <div id="statusOverlay" class="status-overlay hidden" role="dialog" aria-live="polite">
+    <div class="status-card">
+      <div id="statusTitle" class="status-title">Level Complete!</div>
+      <div id="statusMsg" class="status-msg">Both hearths held steady at forging temperature.</div>
+      <div class="status-actions">
+        <button id="nextLevelBtn" class="hud-btn">Next Level</button>
+        <button id="overlayRestartBtn" class="hud-btn">Restart (R)</button>
+      </div>
+    </div>
   </div>
 
   <script src="game.js"></script>
