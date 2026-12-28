@@ -59,6 +59,12 @@
       { id: "A", x: 562, y: 422, baseRx: 26, baseRy: 18, fill: 0, vel: 0, elasticity: 0.92, label: "I" },
       { id: "B", x: 718, y: 422, baseRx: 26, baseRy: 18, fill: 0, vel: 0, elasticity: 1.08, label: "II" },
     ],
+    compressor: {
+      active: false,
+      depth: 0,       // 0 = raised, 1 = fully compressed
+      airflow: 0,     // 0..1 surge emitted into ducts
+    },
+    flowOffset: 0,
   };
 
   // Seed floating dust motes
@@ -227,6 +233,9 @@
     } else if (e.key === "e" || e.key === "E") {
       state.keys.interact = true;
       if (state.player.nearBellows) startPump();
+    } else if (e.key === "c" || e.key === "C") {
+      if (!state.compressor.active) audio.playWhoosh(0.95);
+      state.compressor.active = true;
     } else if (e.key === "v" || e.key === "V") {
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
@@ -246,6 +255,8 @@
     } else if (e.key === "e" || e.key === "E") {
       state.keys.interact = false;
       stopPump();
+    } else if (e.key === "c" || e.key === "C") {
+      state.compressor.active = false;
     } else if (e.key === "v" || e.key === "V") {
       state.isVenting = false;
     }
@@ -448,10 +459,34 @@
     // Check proximity to the bellows handle
     pl.nearBellows = Math.abs(pl.x - 360) < 125;
 
+    // Update compression mechanism driving airflow from the bladders
+    const comp = state.compressor;
+    const prevDepth = comp.depth;
+    const compTarget = comp.active ? 1 : 0;
+    comp.depth += (compTarget - comp.depth) * Math.min(1, (comp.active ? 11 : 7) * dt);
+    const squeezeVel = Math.max(0, (comp.depth - prevDepth) / Math.max(dt, 0.001));
+
+    // Compressing stored bladder air generates a strong airflow surge
+    const activeSurge = comp.active ? 0.55 * (state.pressure / 100) : 0;
+    comp.airflow = Math.max(0, Math.min(1, comp.airflow * Math.pow(0.25, dt) + squeezeVel * 0.65 + activeSurge * dt * 4));
+    state.flowOffset += dt * (45 + (state.pressure / 100) * 140 + comp.airflow * 240);
+
+    // Extra airflow boosts both hearths and turbine briefly
+    if (comp.airflow > 0.05) {
+      state.turbineVel += comp.airflow * 5.5 * dt;
+      for (const h of state.hearths) {
+        h.temp = Math.min(h.maxTemp, h.temp + comp.airflow * 140 * dt);
+      }
+      if (Math.random() < comp.airflow * 0.55) {
+        spawnAirPuff(742, 475, 160, (Math.random() - 0.5) * 18, 9, "rgba(255, 244, 218, 0.36)");
+      }
+    }
+
     // Update air bladder objects with elastic spring response
     for (const b of state.bladders) {
       const pulse = Math.sin(state.time * 5.2 + b.x) * 0.025 * (state.pressure / 100);
-      const target = Math.max(0, Math.min(1, (state.pressure / 100) * b.elasticity + pulse));
+      const compFlatten = comp.depth * 0.42;
+      const target = Math.max(0, Math.min(1, (state.pressure / 100) * b.elasticity + pulse - compFlatten));
       const stiffness = 16;
       const damping = 0.82;
       b.vel += (target - b.fill) * stiffness * dt;
@@ -897,6 +932,86 @@
       ctx.beginPath();
       ctx.arc(cx, cy - ry + 2, 4, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  function drawCompressionMechanism() {
+    const comp = state.compressor;
+    const yokeY = 368 + comp.depth * 36;
+
+    // Brass overhead gantry frame behind bladders
+    ctx.strokeStyle = "#7a5624";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(526, 470);
+    ctx.lineTo(526, 356);
+    ctx.lineTo(754, 356);
+    ctx.lineTo(754, 470);
+    ctx.stroke();
+
+    // Moving compression yoke bar
+    ctx.fillStyle = comp.active ? "#d9a44a" : "#a87932";
+    ctx.strokeStyle = "#3c260e";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(542, yokeY - 6, 196, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Plunger rods & compression pads pressing each bladder
+    for (const b of state.bladders) {
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(b.x, 356);
+      ctx.lineTo(b.x, yokeY + 26);
+      ctx.stroke();
+
+      // Coiled spring around rod
+      ctx.strokeStyle = "#5c4221";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const coils = 5;
+      const top = 358;
+      const bot = yokeY - 4;
+      for (let i = 0; i <= coils; i++) {
+        const y = top + ((bot - top) * i) / coils;
+        const x = b.x + (i % 2 === 0 ? -7 : 7);
+        if (i === 0) ctx.moveTo(b.x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Round brass footplate pressing bladder top
+      ctx.fillStyle = "#c99746";
+      ctx.strokeStyle = "#3c260e";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(b.x - 16, yokeY + 24, 32, 7, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Animated airflow pulses moving through the copper feed ducts
+    const flowStrength = Math.max(state.pressure / 100, comp.airflow);
+    if (flowStrength > 0.06) {
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 240, 200, ${0.35 + flowStrength * 0.55})`;
+      const spacing = 58;
+      const offset = state.flowOffset % spacing;
+      // Left duct stream (575 -> 190)
+      for (let x = 575 - offset; x >= 195; x -= spacing) {
+        ctx.beginPath();
+        ctx.arc(x, 535, 3 + flowStrength * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Right duct stream (705 -> 1090)
+      for (let x = 705 + offset; x <= 1085; x += spacing) {
+        ctx.beginPath();
+        ctx.arc(x, 535, 3 + flowStrength * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
   }
 
@@ -1469,6 +1584,7 @@
     drawWorkbench();
     drawConnectedHearths();
     drawAirBladders();
+    drawCompressionMechanism();
     drawBellowsMachine();
     drawPlayer();
     drawParticles();
