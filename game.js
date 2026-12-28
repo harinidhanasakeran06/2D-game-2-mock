@@ -8,6 +8,10 @@
   const rpmValEl = document.getElementById("rpmVal");
   const hearth1ValEl = document.getElementById("hearth1Val");
   const hearth2ValEl = document.getElementById("hearth2Val");
+  const hearth1BarEl = document.getElementById("hearth1Bar");
+  const hearth2BarEl = document.getElementById("hearth2Bar");
+  const airflowValEl = document.getElementById("airflowVal");
+  const airflowBarEl = document.getElementById("airflowBar");
   const audioToggleBtn = document.getElementById("audioToggle");
 
   // Virtual coordinate system (16:9) scaled cleanly to fill the viewport
@@ -546,12 +550,23 @@
       }
     }
 
-    // Update HUD readouts
+    // Update HUD readouts & live level bars
     pressureValEl.textContent = `${Math.round(state.pressure)}%`;
     const rpm = Math.round((state.turbineVel * 60) / (Math.PI * 2));
     rpmValEl.textContent = `${rpm} RPM`;
-    hearth1ValEl.textContent = `${Math.round(state.hearths[0].temp)}°C`;
-    hearth2ValEl.textContent = `${Math.round(state.hearths[1].temp)}°C`;
+
+    const h1 = state.hearths[0];
+    const h2 = state.hearths[1];
+    const h1Pct = Math.max(0, Math.min(100, ((h1.temp - h1.minTemp) / (h1.maxTemp - h1.minTemp)) * 100));
+    const h2Pct = Math.max(0, Math.min(100, ((h2.temp - h2.minTemp) / (h2.maxTemp - h2.minTemp)) * 100));
+    hearth1ValEl.textContent = `${Math.round(h1.temp)}°C`;
+    hearth2ValEl.textContent = `${Math.round(h2.temp)}°C`;
+    hearth1BarEl.style.width = `${h1Pct}%`;
+    hearth2BarEl.style.width = `${h2Pct}%`;
+
+    const airflowPct = Math.round(Math.max(0, Math.min(100, state.pressure * 0.65 + state.compressor.airflow * 85)));
+    airflowValEl.textContent = `${airflowPct}%`;
+    airflowBarEl.style.width = `${airflowPct}%`;
   }
 
   // --- Drawing Helpers ---

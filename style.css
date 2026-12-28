@@ -91,6 +91,31 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.hud-bar {
+  width: 64px;
+  height: 5px;
+  margin-top: 3px;
+  border-radius: 3px;
+  background: rgba(15, 9, 5, 0.7);
+  border: 1px solid rgba(201, 151, 70, 0.35);
+  overflow: hidden;
+}
+
+.hud-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  transition: width 0.08s linear;
+}
+
+.hud-bar-fill.heat {
+  background: linear-gradient(90deg, #b84a1b, #f09c38, #ff4f33);
+}
+
+.hud-bar-fill.air {
+  background: linear-gradient(90deg, #7aa8b8, #d8ecf2);
+}
+
 .hud-divider {
   width: 1px;
   height: 26px;
