@@ -36,6 +36,19 @@
       { x: 580, y: 232, w: 75, h: 14, speed: 4.5 },
     ],
     pointer: { x: VIEW_W / 2, y: VIEW_H / 2, inside: false },
+    keys: { left: false, right: false, jump: false, interact: false },
+    player: {
+      x: 260,
+      y: 626,
+      vx: 0,
+      vy: 0,
+      groundY: 626,
+      facing: 1,       // 1 = right, -1 = left
+      onGround: true,
+      walkCycle: 0,
+      nearBellows: false,
+      squash: 0,       // subtle landing squash/stretch
+    },
   };
 
   // Seed floating dust motes
@@ -195,6 +208,15 @@
     if (e.code === "Space") {
       e.preventDefault();
       startPump();
+    } else if (e.key === "a" || e.key === "A" || e.code === "ArrowLeft") {
+      state.keys.left = true;
+    } else if (e.key === "d" || e.key === "D" || e.code === "ArrowRight") {
+      state.keys.right = true;
+    } else if (e.key === "w" || e.key === "W" || e.code === "ArrowUp") {
+      state.keys.jump = true;
+    } else if (e.key === "e" || e.key === "E") {
+      state.keys.interact = true;
+      if (state.player.nearBellows) startPump();
     } else if (e.key === "v" || e.key === "V") {
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
@@ -204,6 +226,15 @@
   });
   window.addEventListener("keyup", (e) => {
     if (e.code === "Space") {
+      stopPump();
+    } else if (e.key === "a" || e.key === "A" || e.code === "ArrowLeft") {
+      state.keys.left = false;
+    } else if (e.key === "d" || e.key === "D" || e.code === "ArrowRight") {
+      state.keys.right = false;
+    } else if (e.key === "w" || e.key === "W" || e.code === "ArrowUp") {
+      state.keys.jump = false;
+    } else if (e.key === "e" || e.key === "E") {
+      state.keys.interact = false;
       stopPump();
     } else if (e.key === "v" || e.key === "V") {
       state.isVenting = false;
@@ -355,6 +386,57 @@
       s.vy += 180 * dt;
       if (s.life >= s.maxLife) state.sparks.splice(i, 1);
     }
+
+    // Update player movement & physics
+    const pl = state.player;
+    const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+    const maxSpeed = 270;
+    const targetVx = moveDir * maxSpeed;
+    const accel = pl.onGround ? 18 : 10;
+    pl.vx += (targetVx - pl.vx) * Math.min(1, accel * dt);
+    if (Math.abs(pl.vx) < 4 && moveDir === 0) pl.vx = 0;
+
+    if (moveDir !== 0) pl.facing = moveDir;
+
+    // Jump
+    if (state.keys.jump && pl.onGround) {
+      pl.vy = -440;
+      pl.onGround = false;
+      pl.squash = -0.14;
+      spawnAirPuff(pl.x, pl.groundY, 0, -20, 8, "rgba(236, 222, 192, 0.3)");
+    }
+
+    // Gravity
+    pl.vy += 1200 * dt;
+    pl.x += pl.vx * dt;
+    pl.y += pl.vy * dt;
+
+    // Clamp to attic floor walls
+    pl.x = Math.max(95, Math.min(VIEW_W - 95, pl.x));
+
+    // Landing
+    if (pl.y >= pl.groundY) {
+      if (!pl.onGround) {
+        pl.squash = 0.16;
+        spawnAirPuff(pl.x, pl.groundY, -40, -15, 7, "rgba(236, 222, 192, 0.28)");
+        spawnAirPuff(pl.x, pl.groundY, 40, -15, 7, "rgba(236, 222, 192, 0.28)");
+      }
+      pl.y = pl.groundY;
+      pl.vy = 0;
+      pl.onGround = true;
+    }
+
+    pl.squash += (0 - pl.squash) * Math.min(1, 14 * dt);
+
+    // Walk cycle phase
+    if (pl.onGround && Math.abs(pl.vx) > 15) {
+      pl.walkCycle += dt * (Math.abs(pl.vx) / 28);
+    } else {
+      pl.walkCycle = 0;
+    }
+
+    // Check proximity to the bellows handle
+    pl.nearBellows = Math.abs(pl.x - 360) < 125;
 
     // Update HUD readouts
     pressureValEl.textContent = `${Math.round(state.pressure)}%`;
@@ -925,6 +1007,156 @@
     ctx.fill();
   }
 
+  function drawPlayer() {
+    const pl = state.player;
+    const isMoving = pl.onGround && Math.abs(pl.vx) > 15;
+    const swing = isMoving ? Math.sin(pl.walkCycle) : 0;
+    const bob = isMoving ? Math.abs(Math.sin(pl.walkCycle)) * 4.5 : Math.sin(state.time * 2.4) * 1.4;
+
+    // Ground contact shadow (shrinks slightly when jumping)
+    const heightAboveFloor = Math.max(0, pl.groundY - pl.y);
+    const shadowScale = Math.max(0.45, 1 - heightAboveFloor / 260);
+    ctx.fillStyle = `rgba(12, 7, 4, ${0.42 * shadowScale})`;
+    ctx.beginPath();
+    ctx.ellipse(pl.x, pl.groundY + 4, 24 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Diegetic prompt when standing near the bellows
+    if (pl.nearBellows && !state.isPumping) {
+      ctx.save();
+      ctx.translate(345, 322 + Math.sin(state.time * 3.5) * 3);
+      ctx.fillStyle = "rgba(34, 22, 14, 0.88)";
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-48, -14, 96, 26, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f0dfbe";
+      ctx.font = "bold 12px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("[E] Pump", 0, -1);
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(pl.x, pl.y);
+    ctx.scale(pl.facing * (1 + pl.squash), 1 - pl.squash);
+
+    // Back leg
+    ctx.save();
+    ctx.translate(-5, -34 - bob * 0.4);
+    ctx.rotate(-swing * 0.45);
+    ctx.fillStyle = "#2b1d15";
+    ctx.beginPath();
+    ctx.roundRect(-6, 0, 12, 32, 4);
+    ctx.fill();
+    ctx.fillStyle = "#1c120c";
+    ctx.beginPath();
+    ctx.roundRect(-6, 26, 17, 10, 4);
+    ctx.fill();
+    ctx.restore();
+
+    // Front leg
+    ctx.save();
+    ctx.translate(5, -34 - bob * 0.4);
+    ctx.rotate(swing * 0.45);
+    ctx.fillStyle = "#3a271c";
+    ctx.beginPath();
+    ctx.roundRect(-6, 0, 12, 32, 4);
+    ctx.fill();
+    ctx.fillStyle = "#24160e";
+    ctx.beginPath();
+    ctx.roundRect(-6, 26, 17, 10, 4);
+    ctx.fill();
+    ctx.restore();
+
+    // Torso (waistcoat + leather clockmaker apron)
+    const torsoY = -74 - bob;
+    ctx.fillStyle = "#5c4028";
+    ctx.strokeStyle = "#22140c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-16, torsoY, 32, 44, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Apron front
+    ctx.fillStyle = "#8a5330";
+    ctx.beginPath();
+    ctx.roundRect(-11, torsoY + 10, 24, 34, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Apron brass pocket & strap
+    ctx.fillStyle = "#c99746";
+    ctx.fillRect(-10, torsoY + 18, 22, 3);
+    ctx.fillRect(2, torsoY + 26, 8, 8);
+
+    // Front arm
+    ctx.save();
+    ctx.translate(6, torsoY + 10);
+    const armAngle = state.isPumping && pl.nearBellows ? -0.65 + state.bellows * 0.9 : -swing * 0.5;
+    ctx.rotate(armAngle);
+    ctx.fillStyle = "#d9c5a0";
+    ctx.strokeStyle = "#22140c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-5, 0, 10, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#e8be96";
+    ctx.beginPath();
+    ctx.arc(0, 28, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Head
+    const headY = torsoY - 18;
+    ctx.fillStyle = "#e8be96";
+    ctx.strokeStyle = "#24150d";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, headY, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Eye
+    ctx.fillStyle = "#1d130e";
+    ctx.beginPath();
+    ctx.arc(7, headY - 1, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cap
+    ctx.fillStyle = "#3c2a1e";
+    ctx.beginPath();
+    ctx.arc(-1, headY - 5, 17.5, Math.PI, 0);
+    ctx.lineTo(22, headY - 4);
+    ctx.lineTo(-16, headY - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass goggles perched on cap
+    ctx.strokeStyle = "#8a622a";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-12, headY - 12);
+    ctx.lineTo(11, headY - 12);
+    ctx.stroke();
+    ctx.fillStyle = "#c99746";
+    ctx.beginPath();
+    ctx.arc(5, headY - 12, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#8cc2c9";
+    ctx.beginPath();
+    ctx.arc(5, headY - 12, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   function drawParticles() {
     // Floating dust motes
     for (const m of state.dust) {
@@ -978,6 +1210,7 @@
     drawHangingLamp();
     drawWorkbench();
     drawBellowsMachine();
+    drawPlayer();
     drawParticles();
     drawVignette();
 
