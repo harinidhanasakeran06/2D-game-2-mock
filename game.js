@@ -66,8 +66,8 @@
       { x1: 985, x2: 1165, label: "Sawdust Pile", kind: "high", color: "rgba(148, 108, 62, 0.45)", grain: "rgba(186, 142, 84, 0.5)", speedMult: 0.56 },
     ],
     hearths: [
-      { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, heatRate: 2.35, coolRate: 0.95 },
-      { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, heatRate: 1.95, coolRate: 0.75 },
+      { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, warnTemp: 760, overheatTemp: 860, overheated: false, heatRate: 2.35, coolRate: 0.95 },
+      { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, warnTemp: 760, overheatTemp: 860, overheated: false, heatRate: 1.95, coolRate: 0.75 },
     ],
     bladders: [
       { id: "A", x: 562, y: 422, baseRx: 26, baseRy: 18, fill: 0, vel: 0, elasticity: 0.92, label: "I" },
@@ -574,6 +574,22 @@
       const cooling = ((h.temp - h.minTemp) / 140) * 28 * h.coolRate;
       h.temp = Math.max(h.minTemp, Math.min(h.maxTemp, h.temp + (heatInput - cooling) * dt));
 
+      // Overheating condition with hysteresis (clears once cooled below 720°C)
+      if (!h.overheated && h.temp >= h.overheatTemp) {
+        h.overheated = true;
+        audio.playHiss();
+      } else if (h.overheated && h.temp <= 720) {
+        h.overheated = false;
+      }
+
+      if (h.overheated) {
+        // Emergency pressure bleed & heavy smoke
+        state.pressure = Math.max(0, state.pressure - 12 * dt);
+        if (Math.random() < 0.42) {
+          spawnAirPuff(h.x + (Math.random() - 0.5) * 32, h.y - 165, (Math.random() - 0.5) * 30, -85, 11, "rgba(70, 50, 44, 0.55)");
+        }
+      }
+
       // Occasional hearth embers rising into chimney hood
       const heatNorm = (h.temp - h.minTemp) / (h.maxTemp - h.minTemp);
       if (Math.random() < 0.08 + heatNorm * 0.45) {
@@ -598,8 +614,10 @@
     const h2 = state.hearths[1];
     const h1Pct = Math.max(0, Math.min(100, ((h1.temp - h1.minTemp) / (h1.maxTemp - h1.minTemp)) * 100));
     const h2Pct = Math.max(0, Math.min(100, ((h2.temp - h2.minTemp) / (h2.maxTemp - h2.minTemp)) * 100));
-    hearth1ValEl.textContent = `${Math.round(h1.temp)}°C`;
-    hearth2ValEl.textContent = `${Math.round(h2.temp)}°C`;
+    hearth1ValEl.textContent = h1.overheated ? `${Math.round(h1.temp)}°C!` : `${Math.round(h1.temp)}°C`;
+    hearth2ValEl.textContent = h2.overheated ? `${Math.round(h2.temp)}°C!` : `${Math.round(h2.temp)}°C`;
+    hearth1ValEl.style.color = h1.overheated ? "#ff6b57" : h1.temp >= h1.warnTemp ? "#ffbe6b" : "";
+    hearth2ValEl.style.color = h2.overheated ? "#ff6b57" : h2.temp >= h2.warnTemp ? "#ffbe6b" : "";
     hearth1BarEl.style.width = `${h1Pct}%`;
     hearth2BarEl.style.width = `${h2Pct}%`;
 
@@ -1764,11 +1782,19 @@
       ctx.roundRect(tx - 24, tyTop - 24, 48, 18, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = heatNorm > 0.78 ? "#ff9e82" : "#f5e3be";
+      ctx.fillStyle = h.overheated ? "#ff6b57" : heatNorm > 0.78 ? "#ff9e82" : "#f5e3be";
       ctx.font = "bold 10px ui-monospace, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(`${Math.round(h.temp)}°`, tx, tyTop - 15);
+
+      if (h.overheated) {
+        ctx.save();
+        ctx.fillStyle = Math.sin(state.time * 12) > 0 ? "#ff523b" : "#ffb09c";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.fillText("OVERHEAT!", h.x, h.y - 182);
+        ctx.restore();
+      }
     }
   }
 
