@@ -6,6 +6,8 @@
 
   const pressureValEl = document.getElementById("pressureVal");
   const rpmValEl = document.getElementById("rpmVal");
+  const hearth1ValEl = document.getElementById("hearth1Val");
+  const hearth2ValEl = document.getElementById("hearth2Val");
   const audioToggleBtn = document.getElementById("audioToggle");
 
   // Virtual coordinate system (16:9) scaled cleanly to fill the viewport
@@ -49,6 +51,10 @@
       nearBellows: false,
       squash: 0,       // subtle landing squash/stretch
     },
+    hearths: [
+      { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, heatRate: 2.35, coolRate: 0.95 },
+      { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, heatRate: 1.95, coolRate: 0.75 },
+    ],
   };
 
   // Seed floating dust motes
@@ -438,10 +444,33 @@
     // Check proximity to the bellows handle
     pl.nearBellows = Math.abs(pl.x - 360) < 125;
 
+    // Update connected hearths temperature from bellows pressure
+    for (const h of state.hearths) {
+      const heatInput = (state.pressure / 100) * 185 * h.heatRate;
+      const cooling = ((h.temp - h.minTemp) / 140) * 28 * h.coolRate;
+      h.temp = Math.max(h.minTemp, Math.min(h.maxTemp, h.temp + (heatInput - cooling) * dt));
+
+      // Occasional hearth embers rising into chimney hood
+      const heatNorm = (h.temp - h.minTemp) / (h.maxTemp - h.minTemp);
+      if (Math.random() < 0.08 + heatNorm * 0.45) {
+        state.sparks.push({
+          x: h.x + (Math.random() - 0.5) * 44,
+          y: h.y - 12,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -55 - Math.random() * (95 + heatNorm * 80),
+          r: 1.4 + Math.random() * 2,
+          life: 0,
+          maxLife: 0.45 + Math.random() * 0.45,
+        });
+      }
+    }
+
     // Update HUD readouts
     pressureValEl.textContent = `${Math.round(state.pressure)}%`;
     const rpm = Math.round((state.turbineVel * 60) / (Math.PI * 2));
     rpmValEl.textContent = `${rpm} RPM`;
+    hearth1ValEl.textContent = `${Math.round(state.hearths[0].temp)}°C`;
+    hearth2ValEl.textContent = `${Math.round(state.hearths[1].temp)}°C`;
   }
 
   // --- Drawing Helpers ---
@@ -1157,6 +1186,172 @@
     ctx.restore();
   }
 
+  function drawConnectedHearths() {
+    // Copper air-feed duct connecting the bellows manifold to both hearths
+    const pipeGlow = state.pressure / 100;
+    ctx.save();
+    ctx.strokeStyle = "#6e3e1e";
+    ctx.lineWidth = 14;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    // From manifold riser up & across to Left Hearth
+    ctx.moveTo(575, 475);
+    ctx.lineTo(575, 535);
+    ctx.lineTo(190, 535);
+    ctx.lineTo(190, 492);
+    // From manifold right & across to Right Hearth
+    ctx.moveTo(705, 475);
+    ctx.lineTo(705, 535);
+    ctx.lineTo(1090, 535);
+    ctx.lineTo(1090, 492);
+    ctx.stroke();
+
+    // Copper specular highlight
+    ctx.strokeStyle = pipeGlow > 0.15
+      ? `rgba(240, 165, 96, ${0.45 + pipeGlow * 0.45})`
+      : "rgba(208, 135, 80, 0.55)";
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(575, 475);
+    ctx.lineTo(575, 532);
+    ctx.lineTo(190, 532);
+    ctx.lineTo(190, 492);
+    ctx.moveTo(705, 475);
+    ctx.lineTo(705, 532);
+    ctx.lineTo(1090, 532);
+    ctx.lineTo(1090, 492);
+    ctx.stroke();
+    ctx.restore();
+
+    for (const h of state.hearths) {
+      const heatNorm = Math.max(0, Math.min(1, (h.temp - h.minTemp) / (h.maxTemp - h.minTemp)));
+      const flicker = Math.sin(state.time * 11 + h.x) * 0.08 + Math.sin(state.time * 23) * 0.04;
+      const glowStrength = Math.max(0.18, heatNorm + flicker);
+
+      // Warm radial firelight onto the wall behind the hearth
+      const fireLight = ctx.createRadialGradient(h.x, h.y - 26, 8, h.x, h.y - 26, 135 + heatNorm * 75);
+      fireLight.addColorStop(0, `rgba(255, 165, 65, ${0.42 * glowStrength})`);
+      fireLight.addColorStop(0.5, `rgba(220, 82, 28, ${0.18 * glowStrength})`);
+      fireLight.addColorStop(1, "rgba(220, 82, 28, 0)");
+      ctx.fillStyle = fireLight;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y - 26, 135 + heatNorm * 75, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stone & brick forge base + chimney hood
+      ctx.fillStyle = "#3a2c24";
+      ctx.strokeStyle = "#1b120d";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(h.x - 56, h.y - 84, 112, 86, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tapered chimney flue
+      ctx.fillStyle = "#2d211b";
+      ctx.beginPath();
+      ctx.moveTo(h.x - 46, h.y - 84);
+      ctx.lineTo(h.x + 46, h.y - 84);
+      ctx.lineTo(h.x + 28, h.y - 165);
+      ctx.lineTo(h.x - 28, h.y - 165);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Arched firebox opening
+      ctx.fillStyle = "#160d09";
+      ctx.beginPath();
+      ctx.arc(h.x, h.y - 36, 36, Math.PI, 0);
+      ctx.lineTo(h.x + 36, h.y - 4);
+      ctx.lineTo(h.x - 36, h.y - 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing coal bed
+      ctx.fillStyle = heatNorm > 0.35 ? "#d95b1e" : "#5e2514";
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y - 8, 30, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dynamic flames scaled by temperature
+      const flameH = 18 + heatNorm * 42 + Math.sin(state.time * 14 + h.x) * 5;
+      const outerFlame = ctx.createLinearGradient(h.x, h.y - 8, h.x, h.y - 8 - flameH);
+      outerFlame.addColorStop(0, "rgba(255, 92, 24, 0.95)");
+      outerFlame.addColorStop(0.6, "rgba(255, 178, 56, 0.85)");
+      outerFlame.addColorStop(1, "rgba(255, 240, 160, 0)");
+      ctx.fillStyle = outerFlame;
+      ctx.beginPath();
+      ctx.moveTo(h.x - 24, h.y - 8);
+      ctx.quadraticCurveTo(h.x - 16, h.y - 12 - flameH * 0.65, h.x, h.y - 10 - flameH);
+      ctx.quadraticCurveTo(h.x + 16, h.y - 12 - flameH * 0.65, h.x + 24, h.y - 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Iron grate bar across bottom
+      ctx.strokeStyle = "#5c493c";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(h.x - 38, h.y - 4);
+      ctx.lineTo(h.x + 38, h.y - 4);
+      ctx.stroke();
+
+      // Brass nameplate above arch
+      ctx.fillStyle = "#5c3d16";
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(h.x - 34, h.y - 106, 68, 18, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f2dfb8";
+      ctx.font = "bold 10px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`HEARTH ${h.id}`, h.x, h.y - 97);
+
+      // Vertical Brass & Glass Forge Temperature Indicator beside each hearth
+      const tx = h.id === "I" ? h.x + 70 : h.x - 70;
+      const tyTop = h.y - 126;
+      const tHeight = 96;
+
+      // Brass housing
+      ctx.fillStyle = "#3c2712";
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(tx - 9, tyTop, 18, tHeight, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Optimal zone marker band (gold)
+      ctx.fillStyle = "rgba(231, 194, 120, 0.28)";
+      ctx.fillRect(tx - 6, tyTop + tHeight * 0.24, 12, tHeight * 0.26);
+
+      // Glowing temperature column
+      const fillH = Math.max(8, heatNorm * (tHeight - 14));
+      const barColor = heatNorm > 0.78 ? "#ff4e32" : heatNorm > 0.42 ? "#ffaa33" : "#d96a2b";
+      ctx.fillStyle = barColor;
+      ctx.beginPath();
+      ctx.roundRect(tx - 4.5, tyTop + tHeight - 7 - fillH, 9, fillH, 4);
+      ctx.fill();
+
+      // Numeric readout plaque directly above thermometer
+      ctx.fillStyle = "rgba(30, 19, 12, 0.9)";
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(tx - 24, tyTop - 24, 48, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = heatNorm > 0.78 ? "#ff9e82" : "#f5e3be";
+      ctx.font = "bold 10px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${Math.round(h.temp)}°`, tx, tyTop - 15);
+    }
+  }
+
   function drawParticles() {
     // Floating dust motes
     for (const m of state.dust) {
@@ -1209,6 +1404,7 @@
     drawShelvesAndWallClock();
     drawHangingLamp();
     drawWorkbench();
+    drawConnectedHearths();
     drawBellowsMachine();
     drawPlayer();
     drawParticles();
