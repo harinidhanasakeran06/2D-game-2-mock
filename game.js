@@ -55,7 +55,13 @@
       walkCycle: 0,
       nearBellows: false,
       squash: 0,       // subtle landing squash/stretch
+      inHighFriction: false,
+      frictionLabel: "",
     },
+    frictionZones: [
+      { x1: 110, x2: 295, label: "Soot & Ash", color: "rgba(38, 30, 26, 0.72)", grain: "rgba(18, 13, 11, 0.6)", speedMult: 0.52 },
+      { x1: 985, x2: 1165, label: "Sawdust Pile", color: "rgba(148, 108, 62, 0.45)", grain: "rgba(186, 142, 84, 0.5)", speedMult: 0.56 },
+    ],
     hearths: [
       { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, heatRate: 2.35, coolRate: 0.95 },
       { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, heatRate: 1.95, coolRate: 0.75 },
@@ -441,14 +447,23 @@
       if (s.life >= s.maxLife) state.sparks.splice(i, 1);
     }
 
-    // Update player movement & physics
+    // Update player movement & physics (with high-friction room zones)
     const pl = state.player;
+    const activeZone = state.frictionZones.find((z) => pl.x >= z.x1 && pl.x <= z.x2) || null;
+    pl.inHighFriction = Boolean(activeZone && pl.onGround);
+    pl.frictionLabel = activeZone ? activeZone.label : "";
+
     const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
-    const maxSpeed = 270;
+    const maxSpeed = activeZone ? 270 * activeZone.speedMult : 270;
     const targetVx = moveDir * maxSpeed;
-    const accel = pl.onGround ? 18 : 10;
+    const accel = pl.onGround ? (activeZone ? 26 : 18) : 10;
     pl.vx += (targetVx - pl.vx) * Math.min(1, accel * dt);
     if (Math.abs(pl.vx) < 4 && moveDir === 0) pl.vx = 0;
+
+    // Kick up dust/soot puffs while trudging through high-friction zones
+    if (pl.inHighFriction && Math.abs(pl.vx) > 25 && Math.random() < 0.35) {
+      spawnAirPuff(pl.x - pl.facing * 6, pl.groundY - 2, -pl.vx * 0.15, -24, 5.5, activeZone.grain);
+    }
 
     if (moveDir !== 0) pl.facing = moveDir;
 
@@ -680,6 +695,26 @@
       ctx.moveTo(0, y);
       ctx.lineTo(VIEW_W, y);
       ctx.stroke();
+    }
+
+    // High-friction floor patches (soot/ash & sawdust)
+    for (const z of state.frictionZones) {
+      const w = z.x2 - z.x1;
+      const cx = z.x1 + w * 0.5;
+      ctx.fillStyle = z.color;
+      ctx.beginPath();
+      ctx.ellipse(cx, 628, w * 0.52, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Textured specks
+      ctx.fillStyle = z.grain;
+      for (let i = 0; i < 14; i++) {
+        const sx = z.x1 + 14 + ((i * 29) % (w - 28));
+        const sy = 618 + ((i * 17) % 20);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2 + (i % 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
@@ -1347,6 +1382,25 @@
     ctx.beginPath();
     ctx.ellipse(pl.x, pl.groundY + 4, 24 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Diegetic indicator when trudging through high friction
+    if (pl.inHighFriction) {
+      ctx.save();
+      ctx.translate(pl.x, pl.y - 124);
+      ctx.fillStyle = "rgba(36, 22, 14, 0.88)";
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-58, -11, 116, 20, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f2cf88";
+      ctx.font = "bold 10px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`High Friction · ${pl.frictionLabel}`, 0, -1);
+      ctx.restore();
+    }
 
     // Diegetic prompt when standing near the bellows
     if (pl.nearBellows && !state.isPumping) {
