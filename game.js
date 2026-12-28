@@ -321,6 +321,7 @@
   }
 
   canvas.addEventListener("pointerdown", (e) => {
+    if (state.status !== "playing") return;
     const p = screenToWorld(e.clientX, e.clientY);
     state.pointer = { ...p, inside: true };
     const hit = getHoveredControl(p);
@@ -353,7 +354,7 @@
   window.addEventListener("keydown", (e) => {
     if (e.code === "Space") {
       e.preventDefault();
-      startPump();
+      if (state.status === "playing") startPump();
     } else if (e.key === "a" || e.key === "A" || e.code === "ArrowLeft") {
       state.keys.left = true;
     } else if (e.key === "d" || e.key === "D" || e.code === "ArrowRight") {
@@ -362,22 +363,25 @@
       state.keys.jump = true;
     } else if (e.key === "e" || e.key === "E") {
       state.keys.interact = true;
-      if (state.player.nearBellows) startPump();
+      if (state.status === "playing" && state.player.nearBellows) startPump();
     } else if (e.key === "c" || e.key === "C") {
+      if (state.status !== "playing") return;
       if (!state.compressor.active) audio.playWhoosh(0.95);
       state.compressor.active = true;
-    } else if (e.key === "q" || e.key === "Q") {
+    } else if ((e.key === "q" || e.key === "Q") && !e.repeat) {
+      if (state.status !== "playing") return;
       const order = ["both", "left", "right"];
       state.diverter = order[(order.indexOf(state.diverter) + 1) % order.length];
       audio.playTick(false);
-    } else if (e.key === "f" || e.key === "F") {
+    } else if ((e.key === "f" || e.key === "F") && !e.repeat) {
       toggleRoomState();
-    } else if (e.key === "r" || e.key === "R") {
+    } else if ((e.key === "r" || e.key === "R") && !e.repeat) {
       loadLevel(state.level);
     } else if (e.key === "v" || e.key === "V") {
+      if (state.status !== "playing") return;
       if (!state.isVenting) audio.playHiss();
       state.isVenting = true;
-    } else if (e.key === "m" || e.key === "M") {
+    } else if ((e.key === "m" || e.key === "M") && !e.repeat) {
       audio.toggle();
     }
   });
@@ -454,19 +458,19 @@
     statusOverlayEl.classList.add("hidden");
   }
 
-  lvl1Btn.addEventListener("click", () => loadLevel(1));
-  lvl2Btn.addEventListener("click", () => loadLevel(2));
-  restartBtn.addEventListener("click", () => loadLevel(state.level));
-  overlayRestartBtn.addEventListener("click", () => loadLevel(state.level));
-  nextLevelBtn.addEventListener("click", () => loadLevel(2));
+  lvl1Btn.addEventListener("click", (e) => { e.currentTarget.blur(); loadLevel(1); });
+  lvl2Btn.addEventListener("click", (e) => { e.currentTarget.blur(); loadLevel(2); });
+  restartBtn.addEventListener("click", (e) => { e.currentTarget.blur(); loadLevel(state.level); });
+  overlayRestartBtn.addEventListener("click", (e) => { e.currentTarget.blur(); loadLevel(state.level); });
+  nextLevelBtn.addEventListener("click", (e) => { e.currentTarget.blur(); loadLevel(2); });
 
   function toggleRoomState() {
     state.roomState = state.roomState === "high" ? "zero" : "high";
     roomToggleBtn.textContent = state.roomState === "high" ? "Room: High Friction" : "Room: Zero Friction";
     audio.playTick(false);
   }
-  roomToggleBtn.addEventListener("click", toggleRoomState);
-  audioToggleBtn.addEventListener("click", () => audio.toggle());
+  roomToggleBtn.addEventListener("click", (e) => { e.currentTarget.blur(); toggleRoomState(); });
+  audioToggleBtn.addEventListener("click", (e) => { e.currentTarget.blur(); audio.toggle(); });
 
   // --- Particle Spawners ---
   function spawnAirPuff(x, y, vx, vy, size = 10, color = "rgba(245, 232, 204, 0.55)") {
