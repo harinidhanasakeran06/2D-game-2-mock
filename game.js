@@ -190,6 +190,17 @@
 
   // --- Input Handling ---
   const VALVE_POS = { x: 645, y: 446, r: 24 };
+  const DIVERTER_POS = { x: 640, y: 535, r: 22 };
+  const COMP_BOUNDS = { x1: 530, y1: 356, x2: 750, y2: 452 };
+  let hoveredControl = null;
+
+  function getHoveredControl(p) {
+    if (Math.hypot(p.x - VALVE_POS.x, p.y - VALVE_POS.y) <= VALVE_POS.r + 10) return "vent";
+    if (Math.hypot(p.x - DIVERTER_POS.x, p.y - DIVERTER_POS.y) <= DIVERTER_POS.r + 8) return "diverter";
+    if (p.x >= COMP_BOUNDS.x1 && p.x <= COMP_BOUNDS.x2 && p.y >= COMP_BOUNDS.y1 && p.y <= COMP_BOUNDS.y2) return "compress";
+    if (p.x >= 260 && p.x <= 540 && p.y >= 340 && p.y <= 515) return "pump";
+    return null;
+  }
 
   function startPump() {
     if (!state.isPumping) {
@@ -204,10 +215,17 @@
   canvas.addEventListener("pointerdown", (e) => {
     const p = screenToWorld(e.clientX, e.clientY);
     state.pointer = { ...p, inside: true };
-    const distValve = Math.hypot(p.x - VALVE_POS.x, p.y - VALVE_POS.y);
-    if (distValve <= VALVE_POS.r + 12) {
+    const hit = getHoveredControl(p);
+    if (hit === "vent") {
       state.isVenting = true;
       audio.playHiss();
+    } else if (hit === "diverter") {
+      const order = ["both", "left", "right"];
+      state.diverter = order[(order.indexOf(state.diverter) + 1) % order.length];
+      audio.playTick(false);
+    } else if (hit === "compress") {
+      if (!state.compressor.active) audio.playWhoosh(0.95);
+      state.compressor.active = true;
     } else {
       startPump();
     }
@@ -215,10 +233,13 @@
   window.addEventListener("pointerup", () => {
     stopPump();
     state.isVenting = false;
+    state.compressor.active = false;
   });
   canvas.addEventListener("pointermove", (e) => {
     const p = screenToWorld(e.clientX, e.clientY);
     state.pointer = { ...p, inside: true };
+    hoveredControl = getHoveredControl(p);
+    canvas.style.cursor = hoveredControl ? "pointer" : "default";
   });
 
   window.addEventListener("keydown", (e) => {
@@ -1608,6 +1629,48 @@
     }
   }
 
+  function drawControlHighlight() {
+    if (!hoveredControl) return;
+    let label = "";
+    let x = 0;
+    let y = 0;
+    if (hoveredControl === "vent") {
+      label = "Hold: Vent [V]";
+      x = VALVE_POS.x;
+      y = VALVE_POS.y - 46;
+    } else if (hoveredControl === "diverter") {
+      const mode = state.diverter === "both" ? "Both" : state.diverter === "left" ? "Hearth I" : "Hearth II";
+      label = `Route: ${mode} [Q]`;
+      x = DIVERTER_POS.x;
+      y = DIVERTER_POS.y - 34;
+    } else if (hoveredControl === "compress") {
+      label = "Hold: Compress [C]";
+      x = 640;
+      y = 338;
+    } else if (hoveredControl === "pump") {
+      label = "Hold: Pump [Space/E]";
+      x = 410;
+      y = 338;
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = "rgba(28, 18, 12, 0.9)";
+    ctx.strokeStyle = "#e7c278";
+    ctx.lineWidth = 1.4;
+    ctx.font = "bold 11px Georgia, serif";
+    const w = ctx.measureText(label).width + 18;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -13, w, 24, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#f4e3c0";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 0, -1);
+    ctx.restore();
+  }
+
   function drawVignette() {
     const vig = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.34, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.66);
     vig.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -1634,6 +1697,7 @@
     drawCompressionMechanism();
     drawBellowsMachine();
     drawPlayer();
+    drawControlHighlight();
     drawParticles();
     drawVignette();
 
