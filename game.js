@@ -65,6 +65,11 @@
       { x1: 555, x2: 735, label: "Oil Slick", kind: "zero", color: "rgba(26, 36, 42, 0.72)", grain: "rgba(128, 198, 212, 0.42)", speedMult: 1.15 },
       { x1: 985, x2: 1165, label: "Sawdust Pile", kind: "high", color: "rgba(148, 108, 62, 0.45)", grain: "rgba(186, 142, 84, 0.5)", speedMult: 0.56 },
     ],
+    cuckooWeights: [
+      { x: 315, y: 260, minY: 190, maxY: 590, speed: 1.15, phase: 0.0, hitCooldown: 0 },
+      { x: 640, y: 310, minY: 175, maxY: 595, speed: 1.62, phase: 2.1, hitCooldown: 0 },
+      { x: 925, y: 240, minY: 200, maxY: 585, speed: 0.94, phase: 4.3, hitCooldown: 0 },
+    ],
     hearths: [
       { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, warnTemp: 760, overheatTemp: 860, overheated: false, heatRate: 2.35, coolRate: 0.95 },
       { id: "II", x: 1090, y: 486, temp: 110, minTemp: 100, maxTemp: 950, warnTemp: 760, overheatTemp: 860, overheated: false, heatRate: 1.95, coolRate: 0.75 },
@@ -527,6 +532,25 @@
 
     // Check proximity to the bellows handle
     pl.nearBellows = Math.abs(pl.x - 360) < 125;
+
+    // Update unsynchronized cuckoo weights & gentle obstacle collision
+    for (const cw of state.cuckooWeights) {
+      const wave = (Math.sin(state.time * cw.speed + cw.phase) + 1) * 0.5;
+      cw.y = cw.minY + wave * (cw.maxY - cw.minY);
+      cw.hitCooldown = Math.max(0, cw.hitCooldown - dt);
+
+      const dx = Math.abs(pl.x - cw.x);
+      const dy = Math.abs((pl.y - 48) - cw.y);
+      if (dx < 26 && dy < 46 && cw.hitCooldown <= 0) {
+        const pushDir = pl.x < cw.x ? -1 : 1;
+        pl.vx = pushDir * 240;
+        pl.vy = -170;
+        pl.onGround = false;
+        cw.hitCooldown = 0.55;
+        audio.playTick(false);
+        spawnAirPuff(cw.x, cw.y + 16, pushDir * 40, -25, 8, "rgba(236, 222, 192, 0.42)");
+      }
+    }
 
     // Update compression mechanism driving airflow from the bladders
     const comp = state.compressor;
@@ -1829,6 +1853,52 @@
     }
   }
 
+  function drawCuckooWeights() {
+    for (const cw of state.cuckooWeights) {
+      // Brass hanging chain from ceiling
+      ctx.save();
+      ctx.strokeStyle = "#8f6729";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cw.x, 0);
+      ctx.lineTo(cw.x, cw.y - 22);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Chain ring
+      ctx.strokeStyle = "#c99746";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cw.x, cw.y - 22, 5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Ornate pinecone iron cuckoo weight
+      const grad = ctx.createRadialGradient(cw.x - 5, cw.y - 4, 3, cw.x, cw.y, 24);
+      grad.addColorStop(0, "#695c54");
+      grad.addColorStop(0.6, "#3a302b");
+      grad.addColorStop(1, "#1b1411");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "#140f0c";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cw.x, cw.y, 13, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle brass scale ridges
+      ctx.strokeStyle = "rgba(201, 151, 70, 0.45)";
+      ctx.lineWidth = 1.4;
+      for (let ry = -12; ry <= 12; ry += 8) {
+        ctx.beginPath();
+        ctx.moveTo(cw.x - 9, cw.y + ry);
+        ctx.lineTo(cw.x + 9, cw.y + ry);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   function drawControlHighlight() {
     if (!hoveredControl) return;
     let label = "";
@@ -1897,6 +1967,7 @@
     drawAirBladders();
     drawCompressionMechanism();
     drawBellowsMachine();
+    drawCuckooWeights();
     drawPlayer();
     drawControlHighlight();
     drawParticles();
