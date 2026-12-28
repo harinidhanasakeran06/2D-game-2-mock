@@ -30,6 +30,7 @@
     turbineAngle: 0,
     turbineVel: 0,        // rad/s
     pendulumAngle: 0,
+    grandPendulumAngle: 0,
     wallClockAngle: 0,
     lampSwing: 0,
     tickAccum: 0,
@@ -389,7 +390,9 @@
 
     // Ambient clockwork motion
     const tickRate = 1 + (state.pressure / 100) * 0.55;
-    state.pendulumAngle = Math.sin(state.time * Math.PI * tickRate) * 0.22;
+    state.pendulumAngle = Math.sin(state.time * Math.PI * tickRate) * 0.24;
+    const grandAmp = 0.28 + (state.pressure / 100) * 0.14;
+    state.grandPendulumAngle = Math.sin(state.time * Math.PI * 0.72 * tickRate) * grandAmp;
     state.wallClockAngle += dt * 0.22 * tickRate;
     state.lampSwing = Math.sin(state.time * 0.85) * 0.028 + (state.pressure / 100) * Math.sin(state.time * 3.2) * 0.015;
 
@@ -840,6 +843,77 @@
     // Decorative background gears behind bench
     drawGear(910, 360, 44, 14, state.turbineAngle * 0.25, "#6b4c1f", "#33220c");
     drawGear(966, 398, 28, 10, -state.turbineAngle * 0.39, "#7d5924", "#33220c");
+  }
+
+  function drawGrandPendulum() {
+    const px = 420;
+    const py = 0;
+    const len = 265;
+    const ang = state.grandPendulumAngle;
+
+    ctx.save();
+    ctx.translate(px, py);
+
+    // Subtle dashed motion arc
+    ctx.strokeStyle = "rgba(231, 194, 120, 0.16)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, len, Math.PI * 0.5 - 0.36, Math.PI * 0.5 + 0.36);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Escapement bracket
+    ctx.fillStyle = "#4d3312";
+    ctx.strokeStyle = "#c99746";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 12, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Swinging rod & ornate brass bob
+    ctx.rotate(ang);
+    ctx.strokeStyle = "#9c702d";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 12);
+    ctx.lineTo(0, len);
+    ctx.stroke();
+
+    // Glow at peak of swing
+    const peak = Math.min(1, Math.abs(ang) / 0.3);
+    if (peak > 0.72) {
+      const g = ctx.createRadialGradient(0, len, 4, 0, len, 38);
+      g.addColorStop(0, `rgba(255, 224, 148, ${(peak - 0.72) * 1.4})`);
+      g.addColorStop(1, "rgba(255, 200, 100, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, len, 38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Brass bob disc
+    const bobGrad = ctx.createRadialGradient(-7, len - 7, 3, 0, len, 24);
+    bobGrad.addColorStop(0, "#f5d78d");
+    bobGrad.addColorStop(0.65, "#c99746");
+    bobGrad.addColorStop(1, "#6b4818");
+    ctx.fillStyle = bobGrad;
+    ctx.strokeStyle = "#3c260c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, len, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner engraved ring
+    ctx.strokeStyle = "rgba(60, 38, 12, 0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, len, 13, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   function drawHangingLamp() {
@@ -1705,6 +1779,7 @@
     drawBackgroundAndAttic();
     drawRoseWindow();
     drawShelvesAndWallClock();
+    drawGrandPendulum();
     drawHangingLamp();
     drawWorkbench();
     drawConnectedHearths();
