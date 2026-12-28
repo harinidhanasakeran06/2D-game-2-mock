@@ -56,11 +56,13 @@
       nearBellows: false,
       squash: 0,       // subtle landing squash/stretch
       inHighFriction: false,
+      inZeroFriction: false,
       frictionLabel: "",
     },
     frictionZones: [
-      { x1: 110, x2: 295, label: "Soot & Ash", color: "rgba(38, 30, 26, 0.72)", grain: "rgba(18, 13, 11, 0.6)", speedMult: 0.52 },
-      { x1: 985, x2: 1165, label: "Sawdust Pile", color: "rgba(148, 108, 62, 0.45)", grain: "rgba(186, 142, 84, 0.5)", speedMult: 0.56 },
+      { x1: 110, x2: 295, label: "Soot & Ash", kind: "high", color: "rgba(38, 30, 26, 0.72)", grain: "rgba(18, 13, 11, 0.6)", speedMult: 0.52 },
+      { x1: 555, x2: 735, label: "Oil Slick", kind: "zero", color: "rgba(26, 36, 42, 0.72)", grain: "rgba(128, 198, 212, 0.42)", speedMult: 1.15 },
+      { x1: 985, x2: 1165, label: "Sawdust Pile", kind: "high", color: "rgba(148, 108, 62, 0.45)", grain: "rgba(186, 142, 84, 0.5)", speedMult: 0.56 },
     ],
     hearths: [
       { id: "I",  x: 190,  y: 486, temp: 120, minTemp: 110, maxTemp: 950, heatRate: 2.35, coolRate: 0.95 },
@@ -447,22 +449,32 @@
       if (s.life >= s.maxLife) state.sparks.splice(i, 1);
     }
 
-    // Update player movement & physics (with high-friction room zones)
+    // Update player movement & physics (high-friction & zero-friction room zones)
     const pl = state.player;
     const activeZone = state.frictionZones.find((z) => pl.x >= z.x1 && pl.x <= z.x2) || null;
-    pl.inHighFriction = Boolean(activeZone && pl.onGround);
+    pl.inHighFriction = Boolean(activeZone && activeZone.kind === "high" && pl.onGround);
+    pl.inZeroFriction = Boolean(activeZone && activeZone.kind === "zero" && pl.onGround);
     pl.frictionLabel = activeZone ? activeZone.label : "";
 
     const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
-    const maxSpeed = activeZone ? 270 * activeZone.speedMult : 270;
-    const targetVx = moveDir * maxSpeed;
-    const accel = pl.onGround ? (activeZone ? 26 : 18) : 10;
-    pl.vx += (targetVx - pl.vx) * Math.min(1, accel * dt);
-    if (Math.abs(pl.vx) < 4 && moveDir === 0) pl.vx = 0;
+    if (pl.inZeroFriction) {
+      // Zero friction: preserve momentum indefinitely while sliding, minimal push control
+      pl.vx += moveDir * 130 * dt;
+      pl.vx = Math.max(-340, Math.min(340, pl.vx));
+      if (Math.abs(pl.vx) > 25 && Math.random() < 0.25) {
+        spawnAirPuff(pl.x - Math.sign(pl.vx) * 8, pl.groundY - 1, 0, -14, 4, activeZone.grain);
+      }
+    } else {
+      const maxSpeed = activeZone ? 270 * activeZone.speedMult : 270;
+      const targetVx = moveDir * maxSpeed;
+      const accel = pl.onGround ? (activeZone ? 26 : 18) : 10;
+      pl.vx += (targetVx - pl.vx) * Math.min(1, accel * dt);
+      if (Math.abs(pl.vx) < 4 && moveDir === 0) pl.vx = 0;
 
-    // Kick up dust/soot puffs while trudging through high-friction zones
-    if (pl.inHighFriction && Math.abs(pl.vx) > 25 && Math.random() < 0.35) {
-      spawnAirPuff(pl.x - pl.facing * 6, pl.groundY - 2, -pl.vx * 0.15, -24, 5.5, activeZone.grain);
+      // Kick up dust/soot puffs while trudging through high-friction zones
+      if (pl.inHighFriction && Math.abs(pl.vx) > 25 && Math.random() < 0.35) {
+        spawnAirPuff(pl.x - pl.facing * 6, pl.groundY - 2, -pl.vx * 0.15, -24, 5.5, activeZone.grain);
+      }
     }
 
     if (moveDir !== 0) pl.facing = moveDir;
@@ -1383,22 +1395,23 @@
     ctx.ellipse(pl.x, pl.groundY + 4, 24 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Diegetic indicator when trudging through high friction
-    if (pl.inHighFriction) {
+    // Diegetic indicator when trudging through high friction or gliding on zero friction
+    if (pl.inHighFriction || pl.inZeroFriction) {
       ctx.save();
       ctx.translate(pl.x, pl.y - 124);
       ctx.fillStyle = "rgba(36, 22, 14, 0.88)";
-      ctx.strokeStyle = "#c99746";
+      ctx.strokeStyle = pl.inZeroFriction ? "#7cc8d6" : "#c99746";
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(-58, -11, 116, 20, 4);
+      ctx.roundRect(-64, -11, 128, 20, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = "#f2cf88";
+      ctx.fillStyle = pl.inZeroFriction ? "#b5e9f2" : "#f2cf88";
       ctx.font = "bold 10px Georgia, serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`High Friction · ${pl.frictionLabel}`, 0, -1);
+      const prefix = pl.inZeroFriction ? "Zero Friction" : "High Friction";
+      ctx.fillText(`${prefix} · ${pl.frictionLabel}`, 0, -1);
       ctx.restore();
     }
 
