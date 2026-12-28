@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Clockmaker's Attic — Phase 1</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="gameCanvas" aria-label="2D Clockmaker Attic Game Environment"></canvas>
+
+  <div class="hud-plaque hud-top-left">
+    <div class="hud-title">Clockmaker's Attic</div>
+    <div class="hud-sub">Phase 1 · Bellows Machine</div>
+  </div>
+
+  <div class="hud-plaque hud-top-right">
+    <div class="hud-stat">
+      <span class="label">PRESSURE</span>
+      <span class="value" id="pressureVal">0%</span>
+    </div>
+    <div class="hud-divider"></div>
+    <div class="hud-stat">
+      <span class="label">TURBINE</span>
+      <span class="value" id="rpmVal">0 RPM</span>
+    </div>
+    <button id="audioToggle" class="hud-btn" title="Toggle Sound (M)">Sound: Off</button>
+  </div>
+
+  <div class="hud-plaque hud-bottom-center">
+    <span class="key">Click / Space</span> Pump Bellows
+    <span class="dot">·</span>
+    <span class="key">V</span> Vent Valve
+    <span class="dot">·</span>
+    <span class="key">M</span> Sound
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

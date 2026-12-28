@@ -1,0 +1,145 @@
+:root {
+  --wood-dark: #1d140f;
+  --brass: #c99746;
+  --brass-light: #e7c278;
+  --brass-shadow: #5e3f16;
+  --parchment: #f0dfbe;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--wood-dark);
+  font-family: Georgia, "Times New Roman", serif;
+  color: var(--parchment);
+  user-select: none;
+}
+
+#gameCanvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: pointer;
+}
+
+.hud-plaque {
+  position: fixed;
+  z-index: 10;
+  padding: 8px 14px;
+  background: linear-gradient(180deg, rgba(44, 30, 20, 0.86), rgba(26, 17, 11, 0.92));
+  border: 1.5px solid var(--brass);
+  border-radius: 6px;
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(231, 194, 120, 0.28);
+  pointer-events: none;
+}
+
+.hud-top-left {
+  top: 16px;
+  left: 16px;
+}
+
+.hud-title {
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  color: var(--brass-light);
+}
+
+.hud-sub {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.78;
+  margin-top: 2px;
+}
+
+.hud-top-right {
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.hud-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 66px;
+}
+
+.hud-stat .label {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--brass);
+}
+
+.hud-stat .value {
+  font-size: 15px;
+  font-weight: bold;
+  color: var(--parchment);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-divider {
+  width: 1px;
+  height: 26px;
+  background: rgba(201, 151, 70, 0.35);
+}
+
+.hud-btn {
+  background: linear-gradient(180deg, #6f4b1d, #483010);
+  color: var(--parchment);
+  border: 1px solid var(--brass);
+  border-radius: 4px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.1s ease;
+}
+
+.hud-btn:hover {
+  filter: brightness(1.15);
+}
+
+.hud-btn:active {
+  transform: translateY(1px);
+}
+
+.hud-bottom-center {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.hud-bottom-center .key {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border: 1px solid rgba(231, 194, 120, 0.55);
+  border-radius: 3px;
+  background: rgba(201, 151, 70, 0.16);
+  color: var(--brass-light);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.hud-bottom-center .dot {
+  margin: 0 10px;
+  color: var(--brass);
+}

@@ -1,0 +1,997 @@
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const pressureValEl = document.getElementById("pressureVal");
+  const rpmValEl = document.getElementById("rpmVal");
+  const audioToggleBtn = document.getElementById("audioToggle");
+
+  // Virtual coordinate system (16:9) scaled cleanly to fill the viewport
+  const VIEW_W = 1280;
+  const VIEW_H = 720;
+
+  // --- Game State ---
+  const state = {
+    time: 0,
+    isPumping: false,
+    isVenting: false,
+    bellows: 0,           // 0 = open/expanded, 1 = compressed
+    bellowsVel: 0,
+    pressure: 0,          // 0..100
+    reliefOpen: 0,        // 0..1
+    turbineAngle: 0,
+    turbineVel: 0,        // rad/s
+    pendulumAngle: 0,
+    wallClockAngle: 0,
+    lampSwing: 0,
+    tickAccum: 0,
+    dust: [],
+    puffs: [],
+    sparks: [],
+    clouds: [
+      { x: 520, y: 170, w: 120, h: 26, speed: 6 },
+      { x: 650, y: 205, w: 90, h: 18, speed: 9 },
+      { x: 580, y: 232, w: 75, h: 14, speed: 4.5 },
+    ],
+    pointer: { x: VIEW_W / 2, y: VIEW_H / 2, inside: false },
+  };
+
+  // Seed floating dust motes
+  for (let i = 0; i < 65; i++) {
+    state.dust.push({
+      x: Math.random() * VIEW_W,
+      y: Math.random() * VIEW_H,
+      r: 0.9 + Math.random() * 2.1,
+      vx: -4 + Math.random() * 8,
+      vy: -2 + Math.random() * 7,
+      alpha: 0.15 + Math.random() * 0.45,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  // --- Subtle Web Audio Synthesizer ---
+  const audio = {
+    enabled: false,
+    ctx: null,
+    noiseBuffer: null,
+    init() {
+      if (this.ctx) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      const length = this.ctx.sampleRate * 1.2;
+      const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    },
+    toggle() {
+      this.init();
+      if (!this.ctx) return;
+      if (this.ctx.state === "suspended") this.ctx.resume();
+      this.enabled = !this.enabled;
+      audioToggleBtn.textContent = this.enabled ? "Sound: On" : "Sound: Off";
+    },
+    playWhoosh(intensity = 0.6) {
+      if (!this.enabled || !this.ctx || !this.noiseBuffer) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(260, now);
+      filter.frequency.exponentialRampToValueAtTime(760, now + 0.14);
+      filter.frequency.exponentialRampToValueAtTime(180, now + 0.34);
+      filter.Q.value = 2.2;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.09 * intensity, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+      src.connect(filter).connect(gain).connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.38);
+    },
+    playTick(soft = false) {
+      if (!this.enabled || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(soft ? 880 : 1040, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.028);
+      gain.gain.setValueAtTime(soft ? 0.018 : 0.026, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.035);
+    },
+    playHiss() {
+      if (!this.enabled || !this.ctx || !this.noiseBuffer) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 1800;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.04, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      src.connect(filter).connect(gain).connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.18);
+    },
+  };
+
+  // --- Resize / HiDPI ---
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function getViewportTransform() {
+    const scale = Math.max(canvas.width / VIEW_W, canvas.height / VIEW_H);
+    const offsetX = (canvas.width - VIEW_W * scale) / 2;
+    const offsetY = (canvas.height - VIEW_H * scale) / 2;
+    return { scale, offsetX, offsetY };
+  }
+
+  function screenToWorld(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = canvas.width / rect.width;
+    const cx = (clientX - rect.left) * dpr;
+    const cy = (clientY - rect.top) * dpr;
+    const { scale, offsetX, offsetY } = getViewportTransform();
+    return {
+      x: (cx - offsetX) / scale,
+      y: (cy - offsetY) / scale,
+    };
+  }
+
+  // --- Input Handling ---
+  const VALVE_POS = { x: 645, y: 446, r: 24 };
+
+  function startPump() {
+    if (!state.isPumping) {
+      state.isPumping = true;
+      audio.playWhoosh(0.75);
+    }
+  }
+  function stopPump() {
+    state.isPumping = false;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const p = screenToWorld(e.clientX, e.clientY);
+    state.pointer = { ...p, inside: true };
+    const distValve = Math.hypot(p.x - VALVE_POS.x, p.y - VALVE_POS.y);
+    if (distValve <= VALVE_POS.r + 12) {
+      state.isVenting = true;
+      audio.playHiss();
+    } else {
+      startPump();
+    }
+  });
+  window.addEventListener("pointerup", () => {
+    stopPump();
+    state.isVenting = false;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const p = screenToWorld(e.clientX, e.clientY);
+    state.pointer = { ...p, inside: true };
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      startPump();
+    } else if (e.key === "v" || e.key === "V") {
+      if (!state.isVenting) audio.playHiss();
+      state.isVenting = true;
+    } else if (e.key === "m" || e.key === "M") {
+      audio.toggle();
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") {
+      stopPump();
+    } else if (e.key === "v" || e.key === "V") {
+      state.isVenting = false;
+    }
+  });
+
+  audioToggleBtn.addEventListener("click", () => audio.toggle());
+
+  // --- Particle Spawners ---
+  function spawnAirPuff(x, y, vx, vy, size = 10, color = "rgba(245, 232, 204, 0.55)") {
+    state.puffs.push({
+      x,
+      y,
+      vx: vx + (Math.random() - 0.5) * 40,
+      vy: vy + (Math.random() - 0.5) * 30,
+      r: size,
+      life: 0,
+      maxLife: 0.45 + Math.random() * 0.4,
+      color,
+    });
+  }
+
+  function spawnSpark(x, y, speed = 120) {
+    const ang = -Math.PI * 0.18 + (Math.random() - 0.5) * 0.7;
+    const spd = speed * (0.6 + Math.random() * 0.8);
+    state.sparks.push({
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 35,
+      r: 1.8 + Math.random() * 2.2,
+      life: 0,
+      maxLife: 0.5 + Math.random() * 0.5,
+    });
+  }
+
+  // --- Simulation Update ---
+  function update(dt) {
+    state.time += dt;
+
+    // Bellows spring kinematics
+    const targetBellows = state.isPumping ? 1 : 0;
+    const prevBellows = state.bellows;
+    const stiffness = state.isPumping ? 14 : 6.5;
+    state.bellows += (targetBellows - state.bellows) * Math.min(1, stiffness * dt);
+    const compressionRate = (state.bellows - prevBellows) / Math.max(dt, 0.001);
+
+    // Build pressure when compressing bellows
+    if (compressionRate > 0.05) {
+      state.pressure = Math.min(100, state.pressure + compressionRate * 42 * dt);
+      // Emit faint dust puff near bellows seam
+      if (Math.random() < 0.4) {
+        spawnAirPuff(512, 476 - state.bellows * 18, 90, -18, 7, "rgba(236, 222, 192, 0.32)");
+      }
+    }
+
+    // Manual vent valve or automatic relief over 88%
+    let venting = false;
+    if (state.isVenting && state.pressure > 1) {
+      state.pressure = Math.max(0, state.pressure - 46 * dt);
+      venting = true;
+    }
+    if (state.pressure > 88) {
+      state.reliefOpen = Math.min(1, state.reliefOpen + dt * 5);
+      state.pressure = Math.max(0, state.pressure - 18 * dt);
+      venting = true;
+      if (Math.random() < 0.14) audio.playHiss();
+    } else {
+      state.reliefOpen = Math.max(0, state.reliefOpen - dt * 3);
+    }
+
+    if (venting && Math.random() < 0.55) {
+      spawnAirPuff(VALVE_POS.x, VALVE_POS.y - 26, (Math.random() - 0.5) * 28, -95, 9, "rgba(255, 248, 232, 0.55)");
+    }
+
+    // Natural leak & turbine consumption
+    const decay = 4.2 + (state.pressure / 100) * 6.8;
+    state.pressure = Math.max(0, state.pressure - decay * dt);
+
+    // Turbine driven by pressure
+    const targetVel = (state.pressure / 100) * 14.5;
+    state.turbineVel += (targetVel - state.turbineVel) * Math.min(1, 2.4 * dt);
+    state.turbineAngle += state.turbineVel * dt;
+
+    // Air jet & ember sparks coming out of the nozzle into the turbine/brazier
+    if (state.pressure > 12) {
+      if (Math.random() < (state.pressure / 100) * 0.65) {
+        spawnAirPuff(
+          742,
+          472,
+          110 + state.pressure * 1.4,
+          (Math.random() - 0.5) * 24,
+          6 + (state.pressure / 100) * 6,
+          "rgba(246, 235, 212, 0.25)"
+        );
+      }
+      if (Math.random() < (state.pressure / 100) * 0.5) {
+        spawnSpark(785, 476, 80 + state.pressure * 1.6);
+      }
+    }
+
+    // Ambient clockwork motion
+    const tickRate = 1 + (state.pressure / 100) * 0.55;
+    state.pendulumAngle = Math.sin(state.time * Math.PI * tickRate) * 0.22;
+    state.wallClockAngle += dt * 0.22 * tickRate;
+    state.lampSwing = Math.sin(state.time * 0.85) * 0.028 + (state.pressure / 100) * Math.sin(state.time * 3.2) * 0.015;
+
+    state.tickAccum += dt * tickRate;
+    if (state.tickAccum >= 0.5) {
+      state.tickAccum -= 0.5;
+      audio.playTick(state.tickAccum > 0.25);
+    }
+
+    // Clouds drifting outside window
+    for (const c of state.clouds) {
+      c.x += c.speed * dt;
+      if (c.x - c.w > 780) c.x = 460 - c.w;
+    }
+
+    // Dust motes
+    for (const m of state.dust) {
+      const gust = (state.pressure / 100) * 16;
+      m.x += (m.vx + gust) * dt;
+      m.y += (m.vy + Math.sin(state.time + m.phase) * 3) * dt;
+      if (m.x > VIEW_W + 10) m.x = -10;
+      if (m.x < -10) m.x = VIEW_W + 10;
+      if (m.y > VIEW_H + 10) m.y = -10;
+      if (m.y < -10) m.y = VIEW_H + 10;
+    }
+
+    // Puffs
+    for (let i = state.puffs.length - 1; i >= 0; i--) {
+      const p = state.puffs[i];
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.r += 22 * dt;
+      if (p.life >= p.maxLife) state.puffs.splice(i, 1);
+    }
+
+    // Sparks
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      s.life += dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 180 * dt;
+      if (s.life >= s.maxLife) state.sparks.splice(i, 1);
+    }
+
+    // Update HUD readouts
+    pressureValEl.textContent = `${Math.round(state.pressure)}%`;
+    const rpm = Math.round((state.turbineVel * 60) / (Math.PI * 2));
+    rpmValEl.textContent = `${rpm} RPM`;
+  }
+
+  // --- Drawing Helpers ---
+  function drawGear(x, y, radius, teeth, angle, fill, stroke, holeRatio = 0.34) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const outer = radius + Math.max(5, radius * 0.16);
+    const inner = radius * 0.88;
+    const step = (Math.PI * 2) / teeth;
+
+    ctx.beginPath();
+    for (let i = 0; i < teeth; i++) {
+      const a0 = i * step;
+      const a1 = a0 + step * 0.22;
+      const a2 = a0 + step * 0.5;
+      const a3 = a0 + step * 0.72;
+      if (i === 0) ctx.moveTo(Math.cos(a0) * inner, Math.sin(a0) * inner);
+      else ctx.lineTo(Math.cos(a0) * inner, Math.sin(a0) * inner);
+      ctx.lineTo(Math.cos(a1) * outer, Math.sin(a1) * outer);
+      ctx.lineTo(Math.cos(a2) * outer, Math.sin(a2) * outer);
+      ctx.lineTo(Math.cos(a3) * inner, Math.sin(a3) * inner);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+
+    // Inner hub cutout
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * holeRatio, 0, Math.PI * 2);
+    ctx.fillStyle = "#2b1d14";
+    ctx.fill();
+    ctx.stroke();
+
+    // Spokes
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(2, radius * 0.08);
+    for (let s = 0; s < 4; s++) {
+      const sa = (s * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(sa) * radius * holeRatio, Math.sin(sa) * radius * holeRatio);
+      ctx.lineTo(Math.cos(sa) * radius * 0.78, Math.sin(sa) * radius * 0.78);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawBackgroundAndAttic() {
+    // Back plaster & warm timber wall gradient
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    wallGrad.addColorStop(0, "#241811");
+    wallGrad.addColorStop(0.55, "#3a271b");
+    wallGrad.addColorStop(1, "#22160f");
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Subtle vertical wainscoting planks
+    ctx.strokeStyle = "rgba(18, 11, 7, 0.35)";
+    ctx.lineWidth = 2;
+    for (let x = 0; x < VIEW_W; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 560);
+      ctx.stroke();
+    }
+
+    // Slanted attic ceiling walls (left & right)
+    ctx.fillStyle = "#1b120d";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(310, 0);
+    ctx.lineTo(0, 290);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(VIEW_W, 0);
+    ctx.lineTo(VIEW_W - 310, 0);
+    ctx.lineTo(VIEW_W, 290);
+    ctx.closePath();
+    ctx.fill();
+
+    // Heavy wooden rafters
+    ctx.strokeStyle = "#2d1d13";
+    ctx.lineWidth = 28;
+    ctx.beginPath();
+    ctx.moveTo(-20, 305);
+    ctx.lineTo(335, -15);
+    ctx.moveTo(VIEW_W + 20, 305);
+    ctx.lineTo(VIEW_W - 335, -15);
+    ctx.stroke();
+
+    // Floorboards
+    const floorGrad = ctx.createLinearGradient(0, 560, 0, VIEW_H);
+    floorGrad.addColorStop(0, "#352216");
+    floorGrad.addColorStop(1, "#1e130c");
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, 560, VIEW_W, VIEW_H - 560);
+
+    ctx.strokeStyle = "rgba(16, 9, 5, 0.55)";
+    ctx.lineWidth = 2;
+    for (let y = 588; y < VIEW_H; y += 30) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(VIEW_W, y);
+      ctx.stroke();
+    }
+  }
+
+  function drawRoseWindow() {
+    const cx = 640;
+    const cy = 205;
+    const r = 112;
+
+    // Twilight sky clipped inside circle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    const skyGrad = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+    skyGrad.addColorStop(0, "#232a47");
+    skyGrad.addColorStop(0.55, "#6b4754");
+    skyGrad.addColorStop(1, "#d98c4a");
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+    // Moon
+    ctx.fillStyle = "rgba(255, 240, 200, 0.85)";
+    ctx.beginPath();
+    ctx.arc(cx + 42, cy - 42, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Drifting clouds
+    ctx.fillStyle = "rgba(255, 205, 160, 0.2)";
+    for (const c of state.clouds) {
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, c.w * 0.5, c.h * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Window mullions
+    ctx.strokeStyle = "#2b1c12";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Outer wooden/brass frame
+    ctx.strokeStyle = "#4d3320";
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#8a622a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Volumetric light beam falling across the workbench
+    ctx.save();
+    const beamGrad = ctx.createLinearGradient(cx, cy, cx + 140, 620);
+    beamGrad.addColorStop(0, "rgba(255, 206, 132, 0.16)");
+    beamGrad.addColorStop(0.65, "rgba(255, 196, 118, 0.06)");
+    beamGrad.addColorStop(1, "rgba(255, 196, 118, 0)");
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 88, cy + 40);
+    ctx.lineTo(cx + 95, cy - 35);
+    ctx.lineTo(980, 640);
+    ctx.lineTo(410, 640);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawShelvesAndWallClock() {
+    // Left wall shelf
+    const shelfY1 = 290;
+    ctx.fillStyle = "#3f2818";
+    ctx.fillRect(92, shelfY1, 210, 14);
+    ctx.fillStyle = "#2b1a10";
+    ctx.fillRect(110, shelfY1 + 14, 12, 24);
+    ctx.fillRect(272, shelfY1 + 14, 12, 24);
+
+    // Bottles & brass jar on left shelf
+    ctx.fillStyle = "rgba(180, 210, 200, 0.25)";
+    ctx.strokeStyle = "rgba(220, 235, 225, 0.4)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(126, shelfY1 - 44, 28, 44, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#9b6d2d";
+    ctx.fillRect(172, shelfY1 - 30, 36, 30);
+    ctx.fillStyle = "#c99746";
+    ctx.fillRect(169, shelfY1 - 35, 42, 6);
+
+    // Small decorative gear leaning on shelf
+    drawGear(254, shelfY1 - 24, 22, 10, state.time * 0.2, "#8f6528", "#4d3312");
+
+    // Right wall pendulum clock
+    const clkX = 1045;
+    const clkY = 235;
+    ctx.fillStyle = "#3b2416";
+    ctx.strokeStyle = "#8a622a";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(clkX - 42, clkY - 56, 84, 165, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Clock face
+    ctx.fillStyle = "#ecdab5";
+    ctx.beginPath();
+    ctx.arc(clkX, clkY - 10, 31, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#5c3d15";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Clock hands
+    ctx.save();
+    ctx.translate(clkX, clkY - 10);
+    ctx.strokeStyle = "#24160e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(state.wallClockAngle * 0.25) * 14, -Math.cos(state.wallClockAngle * 0.25) * 14);
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(state.wallClockAngle * 3) * 21, -Math.cos(state.wallClockAngle * 3) * 21);
+    ctx.stroke();
+    ctx.restore();
+
+    // Swinging pendulum
+    ctx.save();
+    ctx.translate(clkX, clkY + 26);
+    ctx.rotate(state.pendulumAngle);
+    ctx.strokeStyle = "#b8893c";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 56);
+    ctx.stroke();
+    ctx.fillStyle = "#e0b660";
+    ctx.beginPath();
+    ctx.arc(0, 58, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Decorative background gears behind bench
+    drawGear(910, 360, 44, 14, state.turbineAngle * 0.25, "#6b4c1f", "#33220c");
+    drawGear(966, 398, 28, 10, -state.turbineAngle * 0.39, "#7d5924", "#33220c");
+  }
+
+  function drawHangingLamp() {
+    ctx.save();
+    ctx.translate(640, 0);
+    ctx.rotate(state.lampSwing);
+
+    // Cord
+    ctx.strokeStyle = "#140e0a";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 96);
+    ctx.stroke();
+
+    // Shade
+    ctx.fillStyle = "#3f2b18";
+    ctx.strokeStyle = "#b58538";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-14, 96);
+    ctx.lineTo(14, 96);
+    ctx.lineTo(36, 122);
+    ctx.lineTo(-36, 122);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bulb glow
+    const glow = ctx.createRadialGradient(0, 126, 2, 0, 126, 190);
+    glow.addColorStop(0, "rgba(255, 224, 140, 0.85)");
+    glow.addColorStop(0.18, "rgba(255, 192, 92, 0.28)");
+    glow.addColorStop(1, "rgba(255, 180, 70, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 126, 190, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#fff1b8";
+    ctx.beginPath();
+    ctx.arc(0, 124, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawWorkbench() {
+    // Legs
+    ctx.fillStyle = "#2b1b11";
+    ctx.fillRect(190, 520, 34, 150);
+    ctx.fillRect(1056, 520, 34, 150);
+
+    // Lower crossbar
+    ctx.fillStyle = "#24170e";
+    ctx.fillRect(190, 622, 900, 18);
+
+    // Bench front apron
+    ctx.fillStyle = "#3f2818";
+    ctx.fillRect(160, 520, 960, 42);
+    ctx.strokeStyle = "#1c110a";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(160, 520, 960, 42);
+
+    // Benchtop surface
+    const topGrad = ctx.createLinearGradient(0, 488, 0, 522);
+    topGrad.addColorStop(0, "#6c482b");
+    topGrad.addColorStop(1, "#4a301c");
+    ctx.fillStyle = topGrad;
+    ctx.beginPath();
+    ctx.moveTo(135, 520);
+    ctx.lineTo(190, 486);
+    ctx.lineTo(1090, 486);
+    ctx.lineTo(1145, 520);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#24160d";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Oil can prop on left side of bench
+    ctx.fillStyle = "#9e6f2c";
+    ctx.beginPath();
+    ctx.roundRect(218, 468, 28, 28, 5);
+    ctx.fill();
+    ctx.strokeStyle = "#4d3210";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(232, 468);
+    ctx.lineTo(256, 444);
+    ctx.stroke();
+  }
+
+  function drawBellowsMachine() {
+    const squeeze = state.bellows; // 0 open .. 1 closed
+    const baseY = 496;
+    const pivotX = 520;
+    const topBackY = 358 + squeeze * 88;
+    const backX = 320;
+
+    // Wooden stand beneath bellows
+    ctx.fillStyle = "#3a2415";
+    ctx.fillRect(318, 494, 210, 14);
+
+    // Pleated leather accordion body
+    const folds = 5;
+    const grad = ctx.createLinearGradient(backX, topBackY, backX, baseY);
+    grad.addColorStop(0, "#5c3322");
+    grad.addColorStop(0.5, "#78452e");
+    grad.addColorStop(1, "#3e2216");
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = "#24120b";
+    ctx.lineWidth = 2.5;
+
+    ctx.beginPath();
+    ctx.moveTo(backX, baseY);
+    ctx.lineTo(pivotX, baseY);
+    ctx.lineTo(pivotX, 468);
+    ctx.lineTo(backX, topBackY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Draw horizontal leather pleats
+    ctx.strokeStyle = "rgba(28, 14, 9, 0.72)";
+    ctx.lineWidth = 2;
+    for (let i = 1; i < folds; i++) {
+      const t = i / folds;
+      const ly = topBackY + (baseY - topBackY) * t;
+      const ry = 468 + (baseY - 468) * t;
+      ctx.beginPath();
+      ctx.moveTo(backX + (i % 2 === 0 ? 6 : -4), ly);
+      ctx.lineTo(pivotX, ry);
+      ctx.stroke();
+    }
+
+    // Bottom wooden paddle
+    ctx.fillStyle = "#6e4424";
+    ctx.strokeStyle = "#24140a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(backX - 18, baseY - 6, pivotX - backX + 24, 15, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top wooden paddle (rotates down as squeezed)
+    ctx.save();
+    ctx.translate(pivotX, 472);
+    const angle = Math.atan2(topBackY - 472, backX - pivotX);
+    ctx.rotate(angle - Math.PI);
+    ctx.fillStyle = "#8a562d";
+    ctx.strokeStyle = "#24140a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-222, -10, 232, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass handle on top paddle
+    ctx.fillStyle = "#d4a44d";
+    ctx.strokeStyle = "#4d3210";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-258, -14, 42, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rivets
+    ctx.fillStyle = "#e0b765";
+    for (let rx = -195; rx <= -25; rx += 42) {
+      ctx.beginPath();
+      ctx.arc(rx, -2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Brass nozzle collar
+    ctx.fillStyle = "#c99746";
+    ctx.strokeStyle = "#4a3010";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(pivotX - 4, 460, 28, 30, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Copper air pipe running to manifold & turbine
+    ctx.strokeStyle = "#8f5129";
+    ctx.lineWidth = 18;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(544, 475);
+    ctx.lineTo(732, 475);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#d08750";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(544, 471);
+    ctx.lineTo(732, 471);
+    ctx.stroke();
+
+    // Pressure gauge riser & dial
+    ctx.fillStyle = "#b5763a";
+    ctx.fillRect(600, 412, 10, 62);
+
+    const gx = 605;
+    const gy = 392;
+    const gr = 34;
+    ctx.fillStyle = "#3a250e";
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr + 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#c99746";
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr + 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f2e4c4";
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr - 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Danger arc on gauge
+    ctx.strokeStyle = "#c0392b";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr - 10, -Math.PI * 0.25, Math.PI * 0.18);
+    ctx.stroke();
+
+    // Gauge needle
+    const needleAng = Math.PI * 0.78 + (state.pressure / 100) * Math.PI * 1.44;
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(needleAng);
+    ctx.strokeStyle = "#2b160d";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.lineTo(gr - 10, 0);
+    ctx.stroke();
+    ctx.fillStyle = "#c99746";
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Manual vent / relief valve knob
+    const vx = VALVE_POS.x;
+    const vy = VALVE_POS.y;
+    ctx.fillStyle = "#8f5129";
+    ctx.fillRect(vx - 6, vy - 18, 12, 30);
+    ctx.fillStyle = state.isVenting || state.reliefOpen > 0.2 ? "#e65b41" : "#d9a44a";
+    ctx.strokeStyle = "#45290d";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(vx, vy - 20, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass nozzle tip pointing at turbine wheel
+    ctx.fillStyle = "#d4a44d";
+    ctx.strokeStyle = "#4d3210";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(726, 464);
+    ctx.lineTo(752, 470);
+    ctx.lineTo(752, 480);
+    ctx.lineTo(726, 486);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Turbine wheel & interlocking gear assembly
+    ctx.fillStyle = "#2d1d12";
+    ctx.fillRect(798, 434, 24, 66);
+
+    drawGear(810, 424, 52, 12, state.turbineAngle, "#c49343", "#4a3010", 0.28);
+    drawGear(888, 460, 34, 10, -state.turbineAngle * 1.2 + 0.3, "#9c702d", "#3d260c", 0.3);
+
+    // Subtle ember brazier glow right beside the turbine
+    const emberIntensity = 0.28 + (state.pressure / 100) * 0.72;
+    const emberGlow = ctx.createRadialGradient(788, 480, 4, 788, 480, 62 + emberIntensity * 45);
+    emberGlow.addColorStop(0, `rgba(255, 160, 64, ${0.42 * emberIntensity})`);
+    emberGlow.addColorStop(0.5, `rgba(220, 88, 32, ${0.18 * emberIntensity})`);
+    emberGlow.addColorStop(1, "rgba(220, 88, 32, 0)");
+    ctx.fillStyle = emberGlow;
+    ctx.beginPath();
+    ctx.arc(788, 480, 62 + emberIntensity * 45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawParticles() {
+    // Floating dust motes
+    for (const m of state.dust) {
+      ctx.fillStyle = `rgba(255, 232, 184, ${m.alpha})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Air & steam puffs
+    for (const p of state.puffs) {
+      const a = 1 - p.life / p.maxLife;
+      ctx.save();
+      ctx.globalAlpha = a * 0.75;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Sparks
+    for (const s of state.sparks) {
+      const a = 1 - s.life / s.maxLife;
+      ctx.fillStyle = `rgba(255, 204, 96, ${a})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r * a + 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawVignette() {
+    const vig = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.34, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.66);
+    vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vig.addColorStop(1, "rgba(10, 6, 4, 0.52)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const { scale, offsetX, offsetY } = getViewportTransform();
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    drawBackgroundAndAttic();
+    drawRoseWindow();
+    drawShelvesAndWallClock();
+    drawHangingLamp();
+    drawWorkbench();
+    drawBellowsMachine();
+    drawParticles();
+    drawVignette();
+
+    ctx.restore();
+  }
+
+  // --- Main Loop ---
+  let lastTime = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
